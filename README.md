@@ -9,9 +9,17 @@ and every client shares it.
 flowchart TD
     client(["Client"])
     subgraph queue["One request at a time"]
-        backend["Whisper backend from the pipeline package"]
+        backend{"Configured backend"}
+        fw["faster-whisper"]
+        mlx["mlx-whisper"]
+        openai["OpenAI API"]
     end
     response(["JSON response"])
     client --> |"POST /v1/transcribe"| backend
-    backend --> response
+    backend --> fw
+    backend --> mlx
+    backend --> openai
+    fw --> response
+    mlx --> response
+    openai --> response
 ```
