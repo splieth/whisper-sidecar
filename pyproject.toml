@@ -1,13 +1,21 @@
 [project]
 name = "chronicle-transcription-server"
 version = "0.1.0"
-description = "HTTP sidecar wrapping the chronicle_pipeline transcription factory"
+description = "HTTP sidecar that owns all Whisper inference (faster-whisper / mlx-whisper / openai)."
 requires-python = ">=3.14"
 dependencies = [
+    # chronicle-pipeline provides BiasHints + TranscriptionBackend Protocol
+    # that the in-process backends in this package implement. It does NOT
+    # bring the Whisper packages anymore — those are sidecar-only now.
     "chronicle-pipeline",
     "fastapi[standard]>=0.115.0",
     "uvicorn>=0.30",
     "python-multipart>=0.0.9",
+    # Whisper inference deps. Previously transitive via chronicle-pipeline;
+    # declared here now that the pipeline no longer imports any of them.
+    "faster-whisper>=1.0.0",
+    "mlx-whisper>=0.4.0",
+    "openai>=2.24.0",
 ]
 
 [build-system]
