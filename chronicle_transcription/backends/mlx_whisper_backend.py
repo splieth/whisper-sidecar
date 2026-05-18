@@ -35,7 +35,12 @@ class MLXWhisperBackend:
         self._language = language
         logger.info(f"MLX-Whisper backend: model={self._repo}, language={self._language or 'auto'}")
 
-    def transcribe(self, audio_path: Path, bias: BiasHints) -> str | None:
+    def transcribe(
+        self,
+        audio_path: Path,
+        bias: BiasHints,
+        initial_prompt: str | None = None,
+    ) -> str | None:
         if not audio_path.exists():
             logger.warning(f"Audio file not found: {audio_path}")
             return None
@@ -47,8 +52,10 @@ class MLXWhisperBackend:
         if self._language:
             kwargs["language"] = self._language
 
-        # MLX-Whisper uses initial_prompt for biasing (same mechanism as OpenAI API)
-        prompt = format_openai_prompt(bias)
+        # The bias prompt goes first, so the per-request context sits
+        # closer to the audio.
+        bias_prompt = format_openai_prompt(bias)
+        prompt = "\n\n".join(p for p in (bias_prompt, initial_prompt) if p)
         if prompt:
             kwargs["initial_prompt"] = prompt
 

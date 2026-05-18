@@ -1,0 +1,287 @@
+"""End-to-end coverage of the three sidecar routes via FastAPI's TestClient.
+
+Each test patches two module-level bindings:
+- ``chronicle_transcription.state.build_inner_backend`` — so the lazy
+  ``get_backend()`` returns our FakeBackend instead of loading a real
+  Whisper model.
+- ``chronicle_transcription.state.load_config`` AND
+  ``chronicle_transcription.routes.load_config`` — both are called per
+  request from different sites; both must see the test config.
+
+The autouse ``reset_state`` fixture in conftest clears the cached
+singleton between tests so each starts cold.
+"""
+
+from __future__ import annotations
+
+import pytest
+from chronicle_transcription import routes as routes_module
+from chronicle_transcription import state
+from chronicle_transcription.app import app
+from fastapi.testclient import TestClient
+
+
+@pytest.fixture
+def client() -> TestClient:
+    return TestClient(app)
+
+
+@pytest.fixture
+def wire_backend(monkeypatch: pytest.MonkeyPatch, make_config):
+    """Helper fixture: returns a factory that wires up state + config
+    monkeypatches for a given (backend, config_overrides) pair."""
+
+    def _wire(inner, **config_overrides):
+        config = make_config(**config_overrides)
+        monkeypatch.setattr(state, "build_inner_backend", lambda _cfg: inner)
+        monkeypatch.setattr(state, "load_config", lambda: config)
+        monkeypatch.setattr(routes_module, "load_config", lambda: config)
+        return config
+
+    return _wire
+
+
+# ── /healthz ─────────────────────────────────────────────────────────────────
+
+
+class TestHealthz:
+    def test_cold_start_reports_ok_with_null_backend(self, client: TestClient) -> None:
+        # given the autouse reset clears state.backend_meta
+
+        # when
+        response = client.get("/healthz")
+
+        # then
+        assert response.status_code == 200
+        assert response.json() == {"status": "ok", "backend": None, "model": None}
+
+    def test_after_warmup_reports_backend_meta(
+        self,
+        client: TestClient,
+        fake_backend,
+        wire_backend,
+        temp_audio,
+    ) -> None:
+        # given — warm up state by running one transcribe
+        wire_backend(fake_backend)
+        client.post(
+            "/v1/transcribe",
+            files={"file": ("voice.opus", temp_audio().read_bytes(), "application/octet-stream")},
+        )
+
+        # when
+        response = client.get("/healthz")
+
+        # then
+        assert response.status_code == 200
+        body = response.json()
+        assert body["backend"] == "fake-backend"
+        assert body["model"] == "fake-v1"
+
+
+# ── /v1/info ─────────────────────────────────────────────────────────────────
+
+
+class TestInfo:
+    def test_returns_expected_shape(
+        self, client: TestClient, fake_backend, wire_backend
+    ) -> None:
+        # given
+        wire_backend(fake_backend, backend="mlx-whisper", bias_names=("Anna",))
+
+        # when
+        response = client.get("/v1/info")
+
+        # then
+        assert response.status_code == 200
+        body = response.json()
+        assert body["configured_backend"] == "mlx-whisper"
+        assert body["bias"] == {"names": ["Anna"], "words": []}
+        assert body["uptime_seconds"] >= 0
+        assert body["request_count"] == 0
+
+    def test_request_count_reflects_prior_transcribes(
+        self,
+        client: TestClient,
+        fake_backend,
+        wire_backend,
+        temp_audio,
+    ) -> None:
+        # given
+        wire_backend(fake_backend)
+        for _ in range(3):
+            client.post(
+                "/v1/transcribe",
+                files={"file": ("a.opus", temp_audio().read_bytes(), "application/octet-stream")},
+            )
+
+        # when
+        response = client.get("/v1/info")
+
+        # then
+        assert response.json()["request_count"] == 3
+
+
+# ── /v1/transcribe ───────────────────────────────────────────────────────────
+
+
+class TestTranscribe:
+    def _post(self, client: TestClient, payload: bytes = b"\x00\x01", **data: str):
+        return client.post(
+            "/v1/transcribe",
+            files={"file": ("voice.opus", payload, "application/octet-stream")},
+            data=data,
+        )
+
+    def test_happy_path_returns_text_and_increments_request_count(
+        self, client: TestClient, fake_backend, wire_backend
+    ) -> None:
+        # given
+        wire_backend(fake_backend)
+
+        # when
+        response = self._post(client)
+
+        # then
+        assert response.status_code == 200
+        body = response.json()
+        assert body["text"] == "transcribed text"
+        assert body["backend"] == "fake-backend"
+        assert body["model"] == "fake-v1"
+        assert body["filtered_reason"] is None
+        assert state.request_count == 1
+
+    def test_hallucination_output_is_filtered_to_null_with_reason(
+        self, client: TestClient, make_fake_backend, wire_backend
+    ) -> None:
+        # given — backend returns a known hallucination from the blocklist
+        backend = make_fake_backend(result="Vielen Dank fürs Zuschauen!")
+        wire_backend(backend)
+
+        # when
+        response = self._post(client)
+
+        # then
+        assert response.status_code == 200
+        body = response.json()
+        assert body["text"] is None
+        assert body["filtered_reason"] == "blocklist"
+
+    def test_filter_disabled_in_config_passes_hallucination_through(
+        self, client: TestClient, make_fake_backend, wire_backend
+    ) -> None:
+        # given — same hallucinated output, but filter is turned off
+        backend = make_fake_backend(result="Vielen Dank fürs Zuschauen!")
+        wire_backend(backend, filter_hallucinations=False)
+
+        # when
+        response = self._post(client)
+
+        # then
+        assert response.status_code == 200
+        body = response.json()
+        assert body["text"] == "Vielen Dank fürs Zuschauen!"
+        assert body["filtered_reason"] is None
+
+    def test_empty_upload_returns_400_and_does_not_increment_count(
+        self, client: TestClient, fake_backend, wire_backend
+    ) -> None:
+        # given
+        wire_backend(fake_backend)
+
+        # when
+        response = client.post(
+            "/v1/transcribe",
+            files={"file": ("e.opus", b"", "application/octet-stream")},
+        )
+
+        # then
+        assert response.status_code == 400
+        assert response.json() == {"detail": "Empty upload"}
+        assert state.request_count == 0
+
+    def test_malformed_bias_json_returns_400(
+        self, client: TestClient, fake_backend, wire_backend
+    ) -> None:
+        # given
+        wire_backend(fake_backend)
+
+        # when
+        response = self._post(client, bias="not-json{")
+
+        # then
+        assert response.status_code == 400
+        assert "bias" in response.json()["detail"].lower()
+
+    def test_bias_form_field_overrides_config_bias(
+        self, client: TestClient, fake_backend, wire_backend
+    ) -> None:
+        # given
+        wire_backend(fake_backend, bias_names=("ConfigOnly",))
+
+        # when
+        response = self._post(client, bias='{"names": ["FromRequest"]}')
+
+        # then
+        assert response.status_code == 200
+        assert len(fake_backend.calls) == 1
+        _audio, bias, _prompt = fake_backend.calls[0]
+        assert bias.names == ("FromRequest",)
+
+    def test_initial_prompt_is_forwarded_to_backend(
+        self, client: TestClient, fake_backend, wire_backend
+    ) -> None:
+        # given
+        wire_backend(fake_backend)
+
+        # when
+        response = self._post(client, initial_prompt="prior context")
+
+        # then
+        assert response.status_code == 200
+        _audio, _bias, prompt = fake_backend.calls[0]
+        assert prompt == "prior context"
+
+    def test_no_form_fields_uses_config_bias_and_no_prompt(
+        self, client: TestClient, fake_backend, wire_backend
+    ) -> None:
+        # given
+        wire_backend(fake_backend, bias_names=("Anna",))
+
+        # when
+        self._post(client)
+
+        # then
+        _audio, bias, prompt = fake_backend.calls[0]
+        assert bias.names == ("Anna",)
+        assert prompt is None
+
+    def test_disabled_backend_returns_503(
+        self, client: TestClient, wire_backend
+    ) -> None:
+        # given — wire build_inner_backend to return None (simulates disabled)
+        wire_backend(None, backend="disabled")
+
+        # when
+        response = self._post(client)
+
+        # then
+        assert response.status_code == 503
+        assert "disabled" in response.json()["detail"].lower()
+
+    def test_backend_returning_none_yields_null_text(
+        self, client: TestClient, make_fake_backend, wire_backend
+    ) -> None:
+        # given — backend says "nothing useful" (silence / unintelligible audio)
+        backend = make_fake_backend(result=None)
+        wire_backend(backend)
+
+        # when
+        response = self._post(client)
+
+        # then
+        assert response.status_code == 200
+        body = response.json()
+        assert body["text"] is None
+        # Counter still increments — a "no transcription" outcome is still a request.
+        assert state.request_count == 1

@@ -14,6 +14,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 
 from . import state
 from .config import load_config
+from .hallucinations import filter_hallucinations
 from .schemas import (
     BiasConfig,
     ErrorResponse,
@@ -38,17 +39,21 @@ def _suffix_from_filename(name: str | None) -> str:
 
 
 def _transcribe_blocking(
-    backend: object, audio_path: Path, bias_override: BiasHints | None
+    backend: object,
+    audio_path: Path,
+    bias_override: BiasHints | None,
+    initial_prompt: str | None,
 ) -> str | None:
-    """Call the inner backend's transcribe(audio_path, bias). Bias defaults
-    to the global config but can be overridden per request."""
+    """Run the backend, with the bias from the config unless the request brought its own."""
     if bias_override is None:
         config = load_config()
         bias_override = BiasHints(
             names=tuple(config.transcription.bias.names),
             words=tuple(config.transcription.bias.words),
         )
-    return backend.transcribe(audio_path, bias_override)  # type: ignore[attr-defined]
+    return backend.transcribe(  # type: ignore[attr-defined]
+        audio_path, bias_override, initial_prompt=initial_prompt
+    )
 
 
 # ── Routes ──────────────────────────────────────────────────────────────────
@@ -119,7 +124,19 @@ async def info() -> InfoResponse:
         "  from ``config.yaml`` for **this request only**. Shape: "
         "  ``{\"names\": [...], \"words\": [...]}``. Useful when callers "
         "  know about names that aren't in the global config (e.g. journal "
-        "  entries about new people).\n\n"
+        "  entries about new people).\n"
+        "- ``initial_prompt`` *(optional)* — short text snippet (≤ ~200 "
+        "  chars) passed as Whisper's ``initial_prompt`` to bias the "
+        "  recogniser toward its vocabulary/style. The pipeline uses this "
+        "  to forward prior-message chat context per conversation, which "
+        "  helps proper nouns and topical jargon get transcribed "
+        "  consistently.\n\n"
+        "**Hallucination filter**: after inference, the sidecar runs the "
+        "output through a small filter that detects known Whisper failure "
+        "modes (German YouTube-subtitle artefacts, looping phrases). When "
+        "it fires, ``text`` is ``null`` and ``filtered_reason`` names the "
+        "rule. Callers should treat ``null`` text as \"no transcription "
+        "available\" — same shape as silent audio.\n\n"
         "**Example**\n\n"
         "```\n"
         "curl -X POST http://127.0.0.1:7702/v1/transcribe \\\n"
@@ -160,6 +177,18 @@ async def transcribe(
         ),
         examples=['{"names": ["Anna", "Ben"], "words": []}'],
     ),
+    initial_prompt: str | None = Form(
+        None,
+        description=(
+            "Whisper ``initial_prompt`` — a short text snippet (≤ ~200 "
+            "chars) that biases the recogniser toward its vocabulary and "
+            "style. The chronicle pipeline uses this to pass the previous "
+            "few messages of the same chat as context, so names that "
+            "already appeared in-thread get spelled correctly without "
+            "editing the global bias list."
+        ),
+        examples=["Hallo Anna, kommst du morgen mit nach Hamburg?"],
+    ),
 ) -> TranscribeResponse:
     payload = await file.read()
     if not payload:
@@ -195,8 +224,12 @@ async def transcribe(
 
         async with state.inference_semaphore:
             started = time.time()
-            text = await asyncio.to_thread(
-                _transcribe_blocking, backend, tmp_path, bias_hints
+            raw_text = await asyncio.to_thread(
+                _transcribe_blocking,
+                backend,
+                tmp_path,
+                bias_hints,
+                initial_prompt,
             )
             duration_ms = int((time.time() - started) * 1000)
     finally:
@@ -206,10 +239,28 @@ async def transcribe(
             except OSError:
                 pass
 
+    config = load_config()
+    text: str | None
+    filtered_reason: str | None = None
+    if config.transcription.filter_hallucinations:
+        text, filtered_reason = filter_hallucinations(raw_text)
+    else:
+        text = raw_text
+
+    if filtered_reason is not None:
+        snippet = (raw_text or "")[:80].replace("\n", " ")
+        logger.warning(
+            "Filtered hallucination (reason=%s) on %s: %r",
+            filtered_reason,
+            file.filename or "<upload>",
+            snippet,
+        )
+
     state.request_count += 1
     return TranscribeResponse(
-        text=(text or "").strip(),
+        text=(text.strip() if text else None) or None,
         backend=state.backend_meta.name,
         model=state.backend_meta.model,
         duration_ms=duration_ms,
+        filtered_reason=filtered_reason,
     )

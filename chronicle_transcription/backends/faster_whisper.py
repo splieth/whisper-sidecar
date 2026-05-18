@@ -12,8 +12,6 @@ logger = logging.getLogger(__name__)
 
 
 class FasterWhisperBackend:
-    """Transcription backend using faster-whisper (local CTranslate2 inference)."""
-
     name = "faster-whisper"
 
     def __init__(
@@ -31,8 +29,12 @@ class FasterWhisperBackend:
     def model_id(self) -> str:
         return self._model_name
 
-    def transcribe(self, audio_path: Path, bias: BiasHints) -> str | None:
-        """Transcribe audio locally using faster-whisper."""
+    def transcribe(
+        self,
+        audio_path: Path,
+        bias: BiasHints,
+        initial_prompt: str | None = None,
+    ) -> str | None:
         if not audio_path.exists():
             logger.warning(f"Audio file not found for transcription: {audio_path}")
             return None
@@ -42,6 +44,9 @@ class FasterWhisperBackend:
             kwargs: dict = {}
             if hotwords:
                 kwargs["hotwords"] = hotwords
+            # Bias goes into ``hotwords``, per-request context into ``initial_prompt``.
+            if initial_prompt:
+                kwargs["initial_prompt"] = initial_prompt
             if self.language:
                 kwargs["language"] = self.language
 

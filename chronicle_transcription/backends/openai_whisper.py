@@ -12,8 +12,6 @@ logger = logging.getLogger(__name__)
 
 
 class OpenAIWhisperBackend:
-    """Transcription backend using the OpenAI Whisper API."""
-
     name = "openai"
 
     def __init__(self, api_key: str = "", model: str = "whisper-1") -> None:
@@ -24,8 +22,12 @@ class OpenAIWhisperBackend:
     def model_id(self) -> str:
         return self.model
 
-    def transcribe(self, audio_path: Path, bias: BiasHints) -> str | None:
-        """Transcribe audio via the OpenAI Whisper API."""
+    def transcribe(
+        self,
+        audio_path: Path,
+        bias: BiasHints,
+        initial_prompt: str | None = None,
+    ) -> str | None:
         if not audio_path.exists():
             logger.warning(f"Audio file not found for transcription: {audio_path}")
             return None
@@ -38,7 +40,9 @@ class OpenAIWhisperBackend:
             from openai import OpenAI
 
             client = OpenAI(api_key=self._api_key or None)
-            prompt = format_openai_prompt(bias)
+            bias_prompt = format_openai_prompt(bias)
+            # The API has one ``prompt`` field for both.
+            prompt = "\n\n".join(p for p in (bias_prompt, initial_prompt) if p)
 
             with open(upload_path, "rb") as f:
                 kwargs: dict = {"model": self.model, "file": f}

@@ -116,12 +116,15 @@ class InfoResponse(BaseModel):
 class TranscribeResponse(BaseModel):
     """Whisper output for a single audio file."""
 
-    text: str = Field(
-        ...,
+    text: str | None = Field(
+        None,
         description=(
-            "Recognised text, whitespace-trimmed. May be the empty string "
-            "when the underlying backend produced no usable transcription "
-            "(silence, unintelligible audio)."
+            "Recognised text, whitespace-trimmed. ``null`` when the audio "
+            "produced no usable transcription (silence / unintelligible) "
+            "OR when the sidecar's post-hoc filter rejected the output as "
+            "a known Whisper hallucination (e.g. German YouTube-subtitle "
+            "artefacts, looping phrases). Callers should treat ``null`` as "
+            "\"no transcription available\" rather than as an error."
         ),
         examples=["Hallo Anna, wie geht's?"],
     )
@@ -141,6 +144,15 @@ class TranscribeResponse(BaseModel):
         description=("Wall-clock inference time in milliseconds, without the upload."),
         examples=[1854],
     )
+    filtered_reason: str | None = Field(
+        None,
+        description=(
+            "When ``text`` is ``null`` because the hallucination filter "
+            "rejected the output, this is the rule that fired "
+            "(``blocklist`` or ``repetition``). ``null`` otherwise."
+        ),
+        examples=["blocklist"],
+    )
 
     model_config = {
         "json_schema_extra": {
@@ -150,7 +162,15 @@ class TranscribeResponse(BaseModel):
                     "backend": "faster-whisper",
                     "model": "large-v3",
                     "duration_ms": 1854,
-                }
+                    "filtered_reason": None,
+                },
+                {
+                    "text": None,
+                    "backend": "mlx-whisper",
+                    "model": "large-v3",
+                    "duration_ms": 412,
+                    "filtered_reason": "blocklist",
+                },
             ]
         }
     }
