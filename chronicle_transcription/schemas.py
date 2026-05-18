@@ -119,12 +119,9 @@ class TranscribeResponse(BaseModel):
     text: str | None = Field(
         None,
         description=(
-            "Recognised text, whitespace-trimmed. ``null`` when the audio "
-            "produced no usable transcription (silence / unintelligible) "
-            "OR when the sidecar's post-hoc filter rejected the output as "
-            "a known Whisper hallucination (e.g. German YouTube-subtitle "
-            "artefacts, looping phrases). Callers should treat ``null`` as "
-            "\"no transcription available\" rather than as an error."
+            "Recognised text. ``null`` when there is nothing usable: no "
+            "speech in the audio, or output the hallucination filter "
+            "rejected. That is not an error."
         ),
         examples=["Hallo Anna, wie geht's?"],
     )
@@ -147,11 +144,25 @@ class TranscribeResponse(BaseModel):
     filtered_reason: str | None = Field(
         None,
         description=(
-            "When ``text`` is ``null`` because the hallucination filter "
-            "rejected the output, this is the rule that fired "
-            "(``blocklist`` or ``repetition``). ``null`` otherwise."
+            "Reason the output was rejected, when ``text`` is ``null``:\n\n"
+            "- ``blocklist`` / ``repetition`` — the post-hoc hallucination "
+            "filter caught a known German Whisper artefact or a looping "
+            "phrase.\n"
+            "- ``silence`` — the VAD pre-pass found no speech in the audio, "
+            "so Whisper was never invoked.\n\n"
+            "``null`` when ``text`` is populated."
         ),
         examples=["blocklist"],
+    )
+    vad_trimmed_ms: int | None = Field(
+        None,
+        ge=0,
+        description=(
+            "Milliseconds of non-speech audio the VAD removed before "
+            "Whisper. ``0`` means all of it was speech. ``null`` when the "
+            "VAD is disabled or failed and the raw audio was used."
+        ),
+        examples=[3420],
     )
 
     model_config = {
@@ -163,6 +174,7 @@ class TranscribeResponse(BaseModel):
                     "model": "large-v3",
                     "duration_ms": 1854,
                     "filtered_reason": None,
+                    "vad_trimmed_ms": 420,
                 },
                 {
                     "text": None,
@@ -170,6 +182,15 @@ class TranscribeResponse(BaseModel):
                     "model": "large-v3",
                     "duration_ms": 412,
                     "filtered_reason": "blocklist",
+                    "vad_trimmed_ms": 0,
+                },
+                {
+                    "text": None,
+                    "backend": "mlx-whisper",
+                    "model": "large-v3",
+                    "duration_ms": 0,
+                    "filtered_reason": "silence",
+                    "vad_trimmed_ms": None,
                 },
             ]
         }

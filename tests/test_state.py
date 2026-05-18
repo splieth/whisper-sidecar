@@ -50,9 +50,7 @@ class TestGetBackend:
         assert first is second
         assert len(build_calls) == 1  # second call did NOT rebuild
 
-    def test_disabled_backend_raises_runtime_error(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_disabled_backend_raises_runtime_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # given
         monkeypatch.setattr(state, "build_inner_backend", lambda _config: None)
         monkeypatch.setattr(state, "load_config", lambda: "cfg")

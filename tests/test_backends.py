@@ -161,9 +161,7 @@ class TestMLXWhisperBackend:
         assert captured["language"] == "de"
         # Bias prompt comes first, then the conversation context — so the
         # more-recent context sits closest to the audio in attention.
-        assert (
-            captured["initial_prompt"] == "Names: Anna.\n\nprior chat context"
-        )
+        assert captured["initial_prompt"] == "Names: Anna.\n\nprior chat context"
 
     def test_initial_prompt_only_when_bias_empty(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -288,9 +286,7 @@ class TestFasterWhisperBackend:
 
 
 class TestOpenAIWhisperBackend:
-    def _patch_openai(
-        self, monkeypatch: pytest.MonkeyPatch, text: str = "hello"
-    ) -> dict[str, Any]:
+    def _patch_openai(self, monkeypatch: pytest.MonkeyPatch, text: str = "hello") -> dict[str, Any]:
         """Patch the lazy ``OpenAI`` import inside the backend module and
         capture the kwargs passed to ``client.audio.transcriptions.create``.
         """

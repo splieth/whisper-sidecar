@@ -18,9 +18,7 @@ app = FastAPI(
     openapi_tags=[
         {
             "name": "health",
-            "description": (
-                "Liveness probe. Cheap; never loads the Whisper model."
-            ),
+            "description": ("Liveness probe. Cheap; never loads the Whisper model."),
         },
         {
             "name": "transcription",

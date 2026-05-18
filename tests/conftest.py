@@ -18,6 +18,7 @@ from chronicle_pipeline.config import (
     Config,
     ContextPromptConfig,
     TranscriptionConfig,
+    VadConfig,
 )
 from chronicle_pipeline.transcription.base import BiasHints
 from chronicle_transcription import state
@@ -55,6 +56,9 @@ def make_config():
         bias_words: tuple[str, ...] = (),
         filter_hallucinations: bool = True,
         context_prompt_enabled: bool = True,
+        # Default-OFF for tests so existing route tests don't need VAD mocks;
+        # the VAD-specific tests opt in explicitly via wire_backend(..., vad_enabled=True).
+        vad_enabled: bool = False,
     ) -> Config:
         return Config(
             transcription=TranscriptionConfig(
@@ -62,6 +66,7 @@ def make_config():
                 bias=BiasConfig(names=list(bias_names), words=list(bias_words)),
                 filter_hallucinations=filter_hallucinations,
                 context_prompt=ContextPromptConfig(enabled=context_prompt_enabled),
+                vad=VadConfig(enabled=vad_enabled),
             ),
         )
 

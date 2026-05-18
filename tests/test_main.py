@@ -33,9 +33,7 @@ class TestMain:
         assert captured["host"] == "0.0.0.0"
         assert captured["port"] == 8000
 
-    def test_missing_config_exits_with_code_2(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_missing_config_exits_with_code_2(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # given
         def fake_load() -> None:
             raise FileNotFoundError("config.yaml not found")

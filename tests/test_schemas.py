@@ -91,9 +91,7 @@ class TestInfoResponse:
 
     def test_full_payload_accepted(self) -> None:
         # given
-        payload = self._full_payload(
-            backend="mlx-whisper", model="large-v3", language="de"
-        )
+        payload = self._full_payload(backend="mlx-whisper", model="large-v3", language="de")
 
         # when
         response = InfoResponse(**payload)  # type: ignore[arg-type]
@@ -114,9 +112,7 @@ class TestTranscribeResponse:
 
     def test_accepts_null_text(self) -> None:
         # given / when — the hallucination filter signals "rejected" via null text
-        response = TranscribeResponse(
-            text=None, duration_ms=12, filtered_reason="blocklist"
-        )
+        response = TranscribeResponse(text=None, duration_ms=12, filtered_reason="blocklist")
 
         # then
         assert response.text is None
@@ -126,6 +122,20 @@ class TestTranscribeResponse:
         # given / when / then
         with pytest.raises(ValidationError):
             TranscribeResponse(text="x", duration_ms=-1)
+
+    def test_vad_trimmed_ms_accepts_null_and_int(self) -> None:
+        # given / when
+        with_null = TranscribeResponse(text="ok", duration_ms=10, vad_trimmed_ms=None)
+        with_int = TranscribeResponse(text="ok", duration_ms=10, vad_trimmed_ms=420)
+
+        # then
+        assert with_null.vad_trimmed_ms is None
+        assert with_int.vad_trimmed_ms == 420
+
+    def test_vad_trimmed_ms_rejects_negative(self) -> None:
+        # given / when / then
+        with pytest.raises(ValidationError):
+            TranscribeResponse(text="ok", duration_ms=10, vad_trimmed_ms=-1)
 
 
 class TestErrorResponse:

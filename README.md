@@ -8,6 +8,7 @@ and every client shares it.
 ```mermaid
 flowchart TD
     client(["Client"])
+    vad["Silero VAD: cut out silence"]
     subgraph queue["One request at a time"]
         backend{"Configured backend"}
         fw["faster-whisper"]
@@ -16,7 +17,8 @@ flowchart TD
     end
     filter["Hallucination filter"]
     response(["JSON response"])
-    client --> |"POST /v1/transcribe"| backend
+    client --> |"POST /v1/transcribe"| vad
+    vad --> backend
     backend --> fw
     backend --> mlx
     backend --> openai

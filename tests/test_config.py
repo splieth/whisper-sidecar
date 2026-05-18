@@ -13,10 +13,7 @@ from pathlib import Path
 import pytest
 from chronicle_transcription.config import load_config
 
-_MINIMAL_YAML = (
-    "transcription:\n"
-    "  backend: disabled\n"
-)
+_MINIMAL_YAML = "transcription:\n  backend: disabled\n"
 
 
 class TestLoadConfig:
@@ -72,9 +69,7 @@ class TestLoadConfig:
         env_cfg.write_text(_MINIMAL_YAML)
         cwd_dir = tmp_path / "cwd"
         cwd_dir.mkdir()
-        (cwd_dir / "config.yaml").write_text(
-            "transcription:\n  backend: mlx-whisper\n"
-        )
+        (cwd_dir / "config.yaml").write_text("transcription:\n  backend: mlx-whisper\n")
         (cwd_dir / ".git").mkdir()
         monkeypatch.setenv("CHRONICLE_CONFIG_PATH", str(env_cfg))
         monkeypatch.chdir(cwd_dir)

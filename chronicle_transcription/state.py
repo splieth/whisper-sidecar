@@ -70,8 +70,7 @@ def get_backend() -> TranscriptionBackend:
     backend_meta = BackendMeta(
         name=getattr(loaded, "name", "unknown"),
         model=getattr(loaded, "model_id", None),
-        language=getattr(loaded, "_language", None)
-        or getattr(loaded, "language", None),
+        language=getattr(loaded, "_language", None) or getattr(loaded, "language", None),
     )
     logger.info(
         "Loaded transcription backend: %s (model=%s, language=%s)",

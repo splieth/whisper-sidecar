@@ -16,6 +16,12 @@ dependencies = [
     "faster-whisper>=1.0.0",
     "mlx-whisper>=0.4.0",
     "openai>=2.24.0",
+    # VAD pre-pass: trims silence/non-speech before Whisper inference.
+    # silero-vad pulls torch in transitively; pinned to the CPU-only wheel
+    # index below (mirrors backend/pyproject.toml's setup).
+    "silero-vad>=5.1",
+    "torch>=2.0",
+    "numpy>=2.0",
 ]
 
 [build-system]
@@ -25,5 +31,13 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["chronicle_transcription"]
 
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
 [tool.uv.sources]
 chronicle-pipeline = { workspace = true, editable = true }
+# Force CPU-only torch wheels for the sidecar (mlx-whisper already runs on
+# Apple's GPU/ANE; we don't need the ~5 GB CUDA stack just for Silero VAD).
+torch = { index = "pytorch-cpu" }

@@ -9,12 +9,13 @@ import tempfile
 import time
 from pathlib import Path
 
-from chronicle_pipeline.transcription.base import BiasHints
+from chronicle_pipeline.transcription.base import BiasHints, TranscriptionBackend
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 
 from . import state
 from .config import load_config
 from .hallucinations import filter_hallucinations
+from .preprocess import trim_silence
 from .schemas import (
     BiasConfig,
     ErrorResponse,
@@ -39,7 +40,7 @@ def _suffix_from_filename(name: str | None) -> str:
 
 
 def _transcribe_blocking(
-    backend: object,
+    backend: TranscriptionBackend,
     audio_path: Path,
     bias_override: BiasHints | None,
     initial_prompt: str | None,
@@ -51,9 +52,7 @@ def _transcribe_blocking(
             names=tuple(config.transcription.bias.names),
             words=tuple(config.transcription.bias.words),
         )
-    return backend.transcribe(  # type: ignore[attr-defined]
-        audio_path, bias_override, initial_prompt=initial_prompt
-    )
+    return backend.transcribe(audio_path, bias_override, initial_prompt=initial_prompt)
 
 
 # ── Routes ──────────────────────────────────────────────────────────────────
@@ -122,7 +121,7 @@ async def info() -> InfoResponse:
         "  length.\n"
         "- ``bias`` *(optional)* — JSON string overriding the bias hints "
         "  from ``config.yaml`` for **this request only**. Shape: "
-        "  ``{\"names\": [...], \"words\": [...]}``. Useful when callers "
+        '  ``{"names": [...], "words": [...]}``. Useful when callers '
         "  know about names that aren't in the global config (e.g. journal "
         "  entries about new people).\n"
         "- ``initial_prompt`` *(optional)* — short text snippet (≤ ~200 "
@@ -135,13 +134,13 @@ async def info() -> InfoResponse:
         "output through a small filter that detects known Whisper failure "
         "modes (German YouTube-subtitle artefacts, looping phrases). When "
         "it fires, ``text`` is ``null`` and ``filtered_reason`` names the "
-        "rule. Callers should treat ``null`` text as \"no transcription "
-        "available\" — same shape as silent audio.\n\n"
+        'rule. Callers should treat ``null`` text as "no transcription '
+        'available" — same shape as silent audio.\n\n'
         "**Example**\n\n"
         "```\n"
         "curl -X POST http://127.0.0.1:7702/v1/transcribe \\\n"
         "  -F file=@voicenote.opus \\\n"
-        "  -F 'bias={\"names\": [\"Anna\"]}'\n"
+        '  -F \'bias={"names": ["Anna"]}\'\n'
         "```\n\n"
         "Requests are transcribed one at a time; concurrent uploads queue."
     ),
@@ -164,8 +163,7 @@ async def transcribe(
     file: UploadFile = File(
         ...,
         description=(
-            "Audio file to transcribe. Container/codec must be one the "
-            "configured backend accepts."
+            "Audio file to transcribe. Container/codec must be one the configured backend accepts."
         ),
     ),
     bias: str | None = Form(
@@ -215,31 +213,65 @@ async def transcribe(
             raise HTTPException(status_code=503, detail=str(e)) from e
 
     # Persist the upload to a tempfile because every backend takes a Path.
+    config = load_config()
     suffix = _suffix_from_filename(file.filename)
     tmp_path: Path | None = None
+    vad_path: Path | None = None
+    vad_trimmed_ms: int | None = None
     try:
         with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
             tmp.write(payload)
             tmp_path = Path(tmp.name)
+
+        # VAD pre-pass: trim silence/non-speech BEFORE Whisper. All-silence
+        # short-circuits Whisper entirely. VAD failure is non-fatal — fall
+        # through and transcribe the raw audio with a warning.
+        inference_input = tmp_path
+        if config.transcription.vad.enabled:
+            try:
+                vad_result = await asyncio.to_thread(
+                    trim_silence, tmp_path, config.transcription.vad
+                )
+            except Exception as e:  # noqa: BLE001
+                logger.warning(
+                    "VAD pre-pass failed on %s (%s); falling through to raw audio",
+                    file.filename or "<upload>",
+                    e,
+                )
+                vad_result = (tmp_path, 0)
+            if vad_result is None:
+                state.request_count += 1
+                return TranscribeResponse(
+                    text=None,
+                    backend=state.backend_meta.name,
+                    model=state.backend_meta.model,
+                    duration_ms=0,
+                    filtered_reason="silence",
+                    vad_trimmed_ms=None,
+                )
+            candidate_path, vad_trimmed_ms = vad_result
+            if candidate_path is not tmp_path:
+                vad_path = candidate_path
+                inference_input = candidate_path
 
         async with state.inference_semaphore:
             started = time.time()
             raw_text = await asyncio.to_thread(
                 _transcribe_blocking,
                 backend,
-                tmp_path,
+                inference_input,
                 bias_hints,
                 initial_prompt,
             )
             duration_ms = int((time.time() - started) * 1000)
     finally:
-        if tmp_path is not None:
-            try:
-                tmp_path.unlink(missing_ok=True)
-            except OSError:
-                pass
+        for path in (tmp_path, vad_path):
+            if path is not None:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
-    config = load_config()
     text: str | None
     filtered_reason: str | None = None
     if config.transcription.filter_hallucinations:
@@ -263,4 +295,5 @@ async def transcribe(
         model=state.backend_meta.model,
         duration_ms=duration_ms,
         filtered_reason=filtered_reason,
+        vad_trimmed_ms=vad_trimmed_ms,
     )

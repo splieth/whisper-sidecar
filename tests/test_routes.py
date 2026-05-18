@@ -14,6 +14,8 @@ singleton between tests so each starts cold.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from chronicle_transcription import routes as routes_module
 from chronicle_transcription import state
@@ -28,8 +30,7 @@ def client() -> TestClient:
 
 @pytest.fixture
 def wire_backend(monkeypatch: pytest.MonkeyPatch, make_config):
-    """Helper fixture: returns a factory that wires up state + config
-    monkeypatches for a given (backend, config_overrides) pair."""
+    """Factory that wires a backend and a test config into state and routes."""
 
     def _wire(inner, **config_overrides):
         config = make_config(**config_overrides)
@@ -46,7 +47,7 @@ def wire_backend(monkeypatch: pytest.MonkeyPatch, make_config):
 
 class TestHealthz:
     def test_cold_start_reports_ok_with_null_backend(self, client: TestClient) -> None:
-        # given the autouse reset clears state.backend_meta
+        # given
 
         # when
         response = client.get("/healthz")
@@ -83,9 +84,7 @@ class TestHealthz:
 
 
 class TestInfo:
-    def test_returns_expected_shape(
-        self, client: TestClient, fake_backend, wire_backend
-    ) -> None:
+    def test_returns_expected_shape(self, client: TestClient, fake_backend, wire_backend) -> None:
         # given
         wire_backend(fake_backend, backend="mlx-whisper", bias_names=("Anna",))
 
@@ -256,10 +255,8 @@ class TestTranscribe:
         assert bias.names == ("Anna",)
         assert prompt is None
 
-    def test_disabled_backend_returns_503(
-        self, client: TestClient, wire_backend
-    ) -> None:
-        # given — wire build_inner_backend to return None (simulates disabled)
+    def test_disabled_backend_returns_503(self, client: TestClient, wire_backend) -> None:
+        # given — a disabled backend
         wire_backend(None, backend="disabled")
 
         # when
@@ -285,3 +282,115 @@ class TestTranscribe:
         assert body["text"] is None
         # Counter still increments — a "no transcription" outcome is still a request.
         assert state.request_count == 1
+
+
+# ── VAD pre-pass integration ─────────────────────────────────────────────────
+
+
+class TestTranscribeWithVad:
+    """``trim_silence`` is faked, so no audio file or Silero model is needed."""
+
+    def _post(self, client: TestClient, payload: bytes = b"\x00\x01"):
+        return client.post(
+            "/v1/transcribe",
+            files={"file": ("voice.opus", payload, "application/octet-stream")},
+        )
+
+    def test_vad_disabled_does_not_invoke_trim_silence(
+        self,
+        client: TestClient,
+        fake_backend,
+        wire_backend,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # given
+        wire_backend(fake_backend, vad_enabled=False)
+        called = {"n": 0}
+        monkeypatch.setattr(
+            routes_module,
+            "trim_silence",
+            lambda *_a, **_kw: called.update(n=called["n"] + 1) or (None, 0),
+        )
+
+        # when
+        response = self._post(client)
+
+        # then
+        assert response.status_code == 200
+        assert response.json()["vad_trimmed_ms"] is None
+        assert called["n"] == 0
+
+    def test_vad_enabled_populates_trimmed_ms(
+        self,
+        client: TestClient,
+        fake_backend,
+        wire_backend,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        # given — return a fresh fake trimmed wav so the route uses it as input
+        fake_trim = tmp_path / "trimmed.wav"
+        fake_trim.write_bytes(b"WAV-stub")
+        monkeypatch.setattr(routes_module, "trim_silence", lambda _path, _cfg: (fake_trim, 420))
+        wire_backend(fake_backend, vad_enabled=True)
+
+        # when
+        response = self._post(client)
+
+        # then
+        assert response.status_code == 200
+        body = response.json()
+        assert body["text"] == "transcribed text"
+        assert body["vad_trimmed_ms"] == 420
+        # The backend was invoked with the TRIMMED path, not the raw upload.
+        called_path, _bias, _prompt = fake_backend.calls[0]
+        assert called_path == fake_trim
+
+    def test_vad_all_silence_short_circuits_with_filtered_reason(
+        self,
+        client: TestClient,
+        fake_backend,
+        wire_backend,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # given
+        monkeypatch.setattr(routes_module, "trim_silence", lambda *_a, **_kw: None)
+        wire_backend(fake_backend, vad_enabled=True)
+
+        # when
+        response = self._post(client)
+
+        # then
+        assert response.status_code == 200
+        body = response.json()
+        assert body["text"] is None
+        assert body["filtered_reason"] == "silence"
+        # Whisper was never invoked.
+        assert len(fake_backend.calls) == 0
+        # Counter still increments — a "no speech" outcome is still a request.
+        assert state.request_count == 1
+
+    def test_vad_failure_falls_through_to_raw_audio(
+        self,
+        client: TestClient,
+        fake_backend,
+        wire_backend,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # given — VAD raises (e.g. corrupt audio); route should not 500
+        def boom(*_a, **_kw):
+            raise RuntimeError("ffmpeg exploded")
+
+        monkeypatch.setattr(routes_module, "trim_silence", boom)
+        wire_backend(fake_backend, vad_enabled=True)
+
+        # when
+        response = self._post(client)
+
+        # then — transcription still succeeded against the raw upload
+        assert response.status_code == 200
+        body = response.json()
+        assert body["text"] == "transcribed text"
+        # 0 is what the route reports when the VAD failed.
+        assert body["vad_trimmed_ms"] == 0
+        assert len(fake_backend.calls) == 1

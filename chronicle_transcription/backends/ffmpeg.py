@@ -21,10 +21,14 @@ def to_wav(audio_path: Path) -> Path | None:
     try:
         subprocess.run(
             [
-                "ffmpeg", "-y",
-                "-i", str(audio_path),
-                "-ar", "16000",   # 16 kHz -- Whisper's native rate
-                "-ac", "1",       # mono
+                "ffmpeg",
+                "-y",
+                "-i",
+                str(audio_path),
+                "-ar",
+                "16000",  # 16 kHz -- Whisper's native rate
+                "-ac",
+                "1",  # mono
                 str(tmp_path),
             ],
             check=True,
