@@ -10,11 +10,11 @@ import time
 from pathlib import Path
 
 from chronicle_pipeline.transcription.base import BiasHints, TranscriptionBackend
+from chronicle_pipeline.transcription.hallucinations import filter_hallucinations
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 
 from . import state
 from .config import load_config
-from .hallucinations import filter_hallucinations
 from .preprocess import trim_silence
 from .schemas import (
     BiasConfig,
