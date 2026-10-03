@@ -19,10 +19,9 @@ import logging
 import time
 from dataclasses import dataclass
 
-from chronicle_pipeline.transcription.base import TranscriptionBackend
-
 from .backends import build_inner_backend
 from .config import load_config
+from .types import TranscriptionBackend
 
 logger = logging.getLogger(__name__)
 

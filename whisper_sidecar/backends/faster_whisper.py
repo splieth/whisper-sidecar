@@ -3,9 +3,9 @@
 import logging
 from pathlib import Path
 
-from chronicle_pipeline.transcription.base import BiasHints
 from faster_whisper import WhisperModel
 
+from ..types import BiasHints
 from .bias import format_faster_whisper_hotwords
 
 logger = logging.getLogger(__name__)

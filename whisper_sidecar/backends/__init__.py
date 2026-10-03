@@ -1,30 +1,14 @@
-"""Whisper backends + dispatcher. Lives in the sidecar package because
-the sidecar is the *only* place Whisper actually runs — the pipeline
-talks to the sidecar over HTTP via
-``chronicle_pipeline.transcription.sidecar.SidecarBackend``.
-
-The dispatcher reads ``config.transcription.backend`` and instantiates
-the corresponding backend class. The pipeline's
-``config.transcription_server.url`` points at the sidecar, while
-``config.transcription.backend`` (and the per-backend sub-blocks) are
-sidecar-only knobs.
-"""
+"""Whisper backends and the function that builds the configured one."""
 
 from __future__ import annotations
 
-from chronicle_pipeline.transcription.base import TranscriptionBackend
+from ..types import TranscriptionBackend
 
 __all__ = ["build_inner_backend"]
 
 
 def build_inner_backend(config) -> TranscriptionBackend | None:
-    """Build the configured Whisper backend.
-
-    Returns ``None`` when transcription is disabled in config. The
-    returned object satisfies ``TranscriptionBackend`` (a Protocol
-    defined in ``chronicle_pipeline.transcription.base``) so callers
-    can treat the backends interchangeably.
-    """
+    """Build the configured backend, or return ``None`` when it is ``disabled``."""
     tc = config.transcription
 
     if tc.backend == "disabled":

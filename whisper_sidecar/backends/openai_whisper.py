@@ -3,8 +3,7 @@
 import logging
 from pathlib import Path
 
-from chronicle_pipeline.transcription.base import BiasHints
-
+from ..types import BiasHints
 from .bias import format_openai_prompt
 from .ffmpeg import to_wav
 

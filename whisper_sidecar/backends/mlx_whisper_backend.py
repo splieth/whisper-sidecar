@@ -4,8 +4,8 @@ import logging
 from pathlib import Path
 
 import mlx_whisper
-from chronicle_pipeline.transcription.base import BiasHints
 
+from ..types import BiasHints
 from .bias import format_openai_prompt
 
 logger = logging.getLogger(__name__)

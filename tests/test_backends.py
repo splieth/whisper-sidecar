@@ -1,10 +1,6 @@
-"""Tests for the backend dispatcher and the three concrete backends.
+"""Tests for the backend dispatcher and the three backends.
 
-The heavy Whisper libraries are imported lazily by the dispatcher and
-eagerly by ``mlx_whisper_backend`` / ``faster_whisper``. We patch at
-the library boundary (``mlx_whisper.transcribe``, ``WhisperModel``, the
-lazy ``OpenAI`` symbol inside the openai backend) so tests verify the
-sidecar's adapter logic without loading a real model.
+The Whisper libraries are patched at their boundary, so no model is loaded.
 """
 
 from __future__ import annotations
@@ -13,8 +9,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from chronicle_pipeline.transcription.base import BiasHints
+
 from whisper_sidecar.backends import build_inner_backend
+from whisper_sidecar.types import BiasHints
 
 # ── Dispatcher ────────────────────────────────────────────────────────────────
 
@@ -41,9 +38,7 @@ class TestBuildInnerBackend:
     def test_faster_whisper_branch_returns_faster_whisper_instance(
         self, monkeypatch: pytest.MonkeyPatch, make_config
     ) -> None:
-        # given — patch WhisperModel at its import site inside the backend
-        # module so the dispatcher's lazy import returns a stub instead of
-        # loading a real model.
+        # given — a stub in place of the real model
         import whisper_sidecar.backends.faster_whisper as fw_mod
 
         class _StubModel:
@@ -71,8 +66,7 @@ class TestBuildInnerBackend:
         assert result.name == "mlx-whisper"
 
     def test_openai_branch_returns_openai_instance(self, make_config) -> None:
-        # given — OpenAIWhisperBackend.__init__ does no heavy work; OpenAI()
-        # is constructed inside transcribe(), not the constructor.
+        # given
         config = make_config(backend="openai")
 
         # when
@@ -159,8 +153,7 @@ class TestMLXWhisperBackend:
         # then
         assert result == "hallo"
         assert captured["language"] == "de"
-        # Bias prompt comes first, then the conversation context — so the
-        # more-recent context sits closest to the audio in attention.
+        # The bias prompt comes first, then the conversation context.
         assert captured["initial_prompt"] == "Names: Anna.\n\nprior chat context"
 
     def test_initial_prompt_only_when_bias_empty(
@@ -287,9 +280,8 @@ class TestFasterWhisperBackend:
 
 class TestOpenAIWhisperBackend:
     def _patch_openai(self, monkeypatch: pytest.MonkeyPatch, text: str = "hello") -> dict[str, Any]:
-        """Patch the lazy ``OpenAI`` import inside the backend module and
-        capture the kwargs passed to ``client.audio.transcriptions.create``.
-        """
+        """Fake the lazily imported ``OpenAI`` client and capture the
+        arguments of ``client.audio.transcriptions.create``."""
         captured: dict[str, Any] = {}
 
         class _Transcriptions:
@@ -315,9 +307,7 @@ class TestOpenAIWhisperBackend:
 
             audio = _Audio()
 
-        # The OpenAI symbol is imported lazily inside transcribe() via
-        # `from openai import OpenAI`. Patch sys.modules['openai'].OpenAI
-        # so the deferred import returns our stub.
+        # ``OpenAI`` is imported inside transcribe(), so the fake goes into sys.modules.
         import sys
         import types
 
@@ -346,9 +336,7 @@ class TestOpenAIWhisperBackend:
         from whisper_sidecar.backends.openai_whisper import OpenAIWhisperBackend
 
         captured = self._patch_openai(monkeypatch)
-        # Bypass real ffmpeg: pretend conversion failed so the original
-        # opus file is uploaded; that path is simpler to test and exercises
-        # the multipart fallback branch.
+        # Pretend ffmpeg is missing, so the original file is uploaded.
         monkeypatch.setattr(oai_mod, "to_wav", lambda _: None)
 
         backend = OpenAIWhisperBackend(api_key="k", model="whisper-1")

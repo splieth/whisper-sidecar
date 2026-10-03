@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from chronicle_pipeline.transcription.base import BiasHints
 from whisper_sidecar.backends.bias import (
     format_faster_whisper_hotwords,
     format_openai_prompt,
 )
+from whisper_sidecar.types import BiasHints
 
 
 class TestFormatOpenAIPrompt:

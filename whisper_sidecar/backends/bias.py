@@ -1,18 +1,9 @@
-"""Per-backend bias formatting.
-
-Each Whisper backend takes bias hints (names / domain words) via its
-own API: faster-whisper has ``hotwords``, OpenAI / MLX use the model's
-``prompt`` / ``initial_prompt``. These helpers render the shared
-``BiasHints`` dataclass into each backend's expected string shape.
-
-(The cache key for ``message_transcriptions`` is a hash of the same
-hints — see ``chronicle_pipeline.transcription.cache``. Kept on the
-pipeline side because the cache lives there.)
-"""
+"""Render bias hints the way each backend takes them: faster-whisper as
+``hotwords``, OpenAI and MLX as part of the prompt."""
 
 from __future__ import annotations
 
-from chronicle_pipeline.transcription.base import BiasHints
+from ..types import BiasHints
 
 
 def format_openai_prompt(bias: BiasHints) -> str | None:
