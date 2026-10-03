@@ -1,4 +1,4 @@
-# transcription-server
+# whisper-sidecar
 
 A small HTTP service that runs Whisper, so the model is loaded once
 and every client shares it.

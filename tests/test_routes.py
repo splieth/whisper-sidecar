@@ -1,25 +1,13 @@
-"""End-to-end coverage of the three sidecar routes via FastAPI's TestClient.
-
-Each test patches two module-level bindings:
-- ``chronicle_transcription.state.build_inner_backend`` — so the lazy
-  ``get_backend()`` returns our FakeBackend instead of loading a real
-  Whisper model.
-- ``chronicle_transcription.state.load_config`` AND
-  ``chronicle_transcription.routes.load_config`` — both are called per
-  request from different sites; both must see the test config.
-
-The autouse ``reset_state`` fixture in conftest clears the cached
-singleton between tests so each starts cold.
-"""
+"""Tests for the three routes through FastAPI's TestClient, with a fake backend."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 import pytest
-from chronicle_transcription import routes as routes_module
-from chronicle_transcription import state
-from chronicle_transcription.app import app
+from whisper_sidecar import routes as routes_module
+from whisper_sidecar import state
+from whisper_sidecar.app import app
 from fastapi.testclient import TestClient
 
 

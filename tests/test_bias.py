@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from chronicle_pipeline.transcription.base import BiasHints
-from chronicle_transcription.backends.bias import (
+from whisper_sidecar.backends.bias import (
     format_faster_whisper_hotwords,
     format_openai_prompt,
 )

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from chronicle_transcription.schemas import (
+from whisper_sidecar.schemas import (
     BiasConfig,
     ErrorResponse,
     HealthResponse,

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from chronicle_transcription import state
+from whisper_sidecar import state
 
 
 class TestGetBackend:

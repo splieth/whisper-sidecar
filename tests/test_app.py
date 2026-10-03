@@ -13,8 +13,8 @@ The ``reset_state`` autouse fixture (in conftest) wipes
 from __future__ import annotations
 
 import pytest
-from chronicle_transcription import state
-from chronicle_transcription.app import app, lifespan
+from whisper_sidecar import state
+from whisper_sidecar.app import app, lifespan
 
 
 class TestLifespan:

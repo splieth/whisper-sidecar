@@ -6,8 +6,8 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from chronicle_transcription.backends import ffmpeg
-from chronicle_transcription.backends.ffmpeg import to_wav
+from whisper_sidecar.backends import ffmpeg
+from whisper_sidecar.backends.ffmpeg import to_wav
 
 
 class TestToWav:

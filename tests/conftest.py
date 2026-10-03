@@ -21,8 +21,8 @@ from chronicle_pipeline.config import (
     VadConfig,
 )
 from chronicle_pipeline.transcription.base import BiasHints
-from chronicle_transcription import state
-from chronicle_transcription.state import BackendMeta
+from whisper_sidecar import state
+from whisper_sidecar.state import BackendMeta
 
 
 @dataclass

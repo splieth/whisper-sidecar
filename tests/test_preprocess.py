@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 from chronicle_pipeline.config import VadConfig
-from chronicle_transcription import preprocess
+from whisper_sidecar import preprocess
 
 
 def _make_wav(path: Path, *, duration_s: float = 1.0, sample_rate: int = 16_000) -> None:

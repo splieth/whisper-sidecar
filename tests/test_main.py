@@ -1,11 +1,11 @@
-"""Tests for ``python -m chronicle_transcription`` entry point."""
+"""Tests for ``python -m whisper_sidecar`` entry point."""
 
 from __future__ import annotations
 
 from typing import Any
 
 import pytest
-from chronicle_transcription import __main__ as main_mod
+from whisper_sidecar import __main__ as main_mod
 
 
 class TestMain:
@@ -29,7 +29,7 @@ class TestMain:
         main_mod.main()
 
         # then
-        assert captured["app"] == "chronicle_transcription.app:app"
+        assert captured["app"] == "whisper_sidecar.app:app"
         assert captured["host"] == "0.0.0.0"
         assert captured["port"] == 8000
 

@@ -1,8 +1,4 @@
-"""Entry point: ``python -m chronicle_transcription``.
-
-Reads bind host/port from config.yaml's `transcription_server:` block.
-Defaults to 127.0.0.1:7702 if absent.
-"""
+"""Entry point: ``python -m whisper_sidecar``."""
 
 from __future__ import annotations
 
@@ -28,7 +24,7 @@ def main() -> None:
 
     server = config.transcription_server
     uvicorn.run(
-        "chronicle_transcription.app:app",
+        "whisper_sidecar.app:app",
         host=server.bind_host,
         port=server.bind_port,
         log_level=os.getenv("CHRONICLE_LOG_LEVEL", "info").lower(),

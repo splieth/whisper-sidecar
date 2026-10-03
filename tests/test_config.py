@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from chronicle_transcription.config import load_config
+from whisper_sidecar.config import load_config
 
 _MINIMAL_YAML = "transcription:\n  backend: disabled\n"
 

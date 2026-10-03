@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 from chronicle_pipeline.transcription.base import BiasHints
-from chronicle_transcription.backends import build_inner_backend
+from whisper_sidecar.backends import build_inner_backend
 
 # ── Dispatcher ────────────────────────────────────────────────────────────────
 
@@ -44,7 +44,7 @@ class TestBuildInnerBackend:
         # given — patch WhisperModel at its import site inside the backend
         # module so the dispatcher's lazy import returns a stub instead of
         # loading a real model.
-        import chronicle_transcription.backends.faster_whisper as fw_mod
+        import whisper_sidecar.backends.faster_whisper as fw_mod
 
         class _StubModel:
             def __init__(self, *args: Any, **kwargs: Any) -> None: ...
@@ -89,7 +89,7 @@ class TestBuildInnerBackend:
 class TestMLXWhisperBackend:
     def test_model_shorthand_resolves_to_hf_repo(self) -> None:
         # given
-        from chronicle_transcription.backends.mlx_whisper_backend import MLXWhisperBackend
+        from whisper_sidecar.backends.mlx_whisper_backend import MLXWhisperBackend
 
         # when
         backend = MLXWhisperBackend(model="large-v3")
@@ -100,7 +100,7 @@ class TestMLXWhisperBackend:
 
     def test_unknown_model_passes_through_as_repo_path(self) -> None:
         # given
-        from chronicle_transcription.backends.mlx_whisper_backend import MLXWhisperBackend
+        from whisper_sidecar.backends.mlx_whisper_backend import MLXWhisperBackend
 
         # when
         backend = MLXWhisperBackend(model="my-org/my-finetune")
@@ -112,8 +112,8 @@ class TestMLXWhisperBackend:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # given
-        import chronicle_transcription.backends.mlx_whisper_backend as mlx_mod
-        from chronicle_transcription.backends.mlx_whisper_backend import MLXWhisperBackend
+        import whisper_sidecar.backends.mlx_whisper_backend as mlx_mod
+        from whisper_sidecar.backends.mlx_whisper_backend import MLXWhisperBackend
 
         called = {"n": 0}
 
@@ -135,8 +135,8 @@ class TestMLXWhisperBackend:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # given
-        import chronicle_transcription.backends.mlx_whisper_backend as mlx_mod
-        from chronicle_transcription.backends.mlx_whisper_backend import MLXWhisperBackend
+        import whisper_sidecar.backends.mlx_whisper_backend as mlx_mod
+        from whisper_sidecar.backends.mlx_whisper_backend import MLXWhisperBackend
 
         captured: dict[str, Any] = {}
 
@@ -167,8 +167,8 @@ class TestMLXWhisperBackend:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # given
-        import chronicle_transcription.backends.mlx_whisper_backend as mlx_mod
-        from chronicle_transcription.backends.mlx_whisper_backend import MLXWhisperBackend
+        import whisper_sidecar.backends.mlx_whisper_backend as mlx_mod
+        from whisper_sidecar.backends.mlx_whisper_backend import MLXWhisperBackend
 
         captured: dict[str, Any] = {}
 
@@ -193,8 +193,8 @@ class TestMLXWhisperBackend:
 
 class TestFasterWhisperBackend:
     def _make(self, monkeypatch: pytest.MonkeyPatch, **kwargs: Any):
-        import chronicle_transcription.backends.faster_whisper as fw_mod
-        from chronicle_transcription.backends.faster_whisper import FasterWhisperBackend
+        import whisper_sidecar.backends.faster_whisper as fw_mod
+        from whisper_sidecar.backends.faster_whisper import FasterWhisperBackend
 
         captured: dict[str, Any] = {}
 
@@ -328,7 +328,7 @@ class TestOpenAIWhisperBackend:
 
     def test_missing_audio_returns_none(self, tmp_path: Path) -> None:
         # given
-        from chronicle_transcription.backends.openai_whisper import OpenAIWhisperBackend
+        from whisper_sidecar.backends.openai_whisper import OpenAIWhisperBackend
 
         backend = OpenAIWhisperBackend(api_key="k", model="whisper-1")
 
@@ -342,8 +342,8 @@ class TestOpenAIWhisperBackend:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # given
-        import chronicle_transcription.backends.openai_whisper as oai_mod
-        from chronicle_transcription.backends.openai_whisper import OpenAIWhisperBackend
+        import whisper_sidecar.backends.openai_whisper as oai_mod
+        from whisper_sidecar.backends.openai_whisper import OpenAIWhisperBackend
 
         captured = self._patch_openai(monkeypatch)
         # Bypass real ffmpeg: pretend conversion failed so the original
@@ -372,8 +372,8 @@ class TestOpenAIWhisperBackend:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # given
-        import chronicle_transcription.backends.openai_whisper as oai_mod
-        from chronicle_transcription.backends.openai_whisper import OpenAIWhisperBackend
+        import whisper_sidecar.backends.openai_whisper as oai_mod
+        from whisper_sidecar.backends.openai_whisper import OpenAIWhisperBackend
 
         captured = self._patch_openai(monkeypatch)
         wav = tmp_path / "converted.wav"
