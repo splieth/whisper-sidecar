@@ -9,12 +9,11 @@ import tempfile
 import time
 from pathlib import Path
 
-from chronicle_pipeline.transcription.base import BiasHints, TranscriptionBackend
-from chronicle_pipeline.transcription.hallucinations import filter_hallucinations
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 
 from . import state
 from .config import load_config
+from .hallucinations import filter_hallucinations
 from .preprocess import trim_silence
 from .schemas import (
     BiasConfig,
@@ -23,6 +22,7 @@ from .schemas import (
     InfoResponse,
     TranscribeResponse,
 )
+from .types import BiasHints, TranscriptionBackend
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +63,7 @@ def _transcribe_blocking(
     response_model=HealthResponse,
     summary="Liveness + identity probe",
     description=(
-        "Cheap probe used by the chronicle backend's status dashboard.\n\n"
+        "Cheap probe for status dashboards and service monitors.\n\n"
         "**Does NOT load the Whisper model.** Before the first transcription "
         "request, ``backend`` and ``model`` are ``null``; after lazy-load, "
         "they reflect the in-memory backend identity. Use this to confirm "
@@ -88,9 +88,9 @@ async def healthz() -> HealthResponse:
         "(or ``null`` if not warmed up), the configured-but-not-yet-loaded "
         "backend, the default bias hints from ``config.yaml``, process "
         "uptime in seconds, and a successful-request counter.\n\n"
-        "The pipeline's ``SidecarBackend`` reads this to derive the "
-        "transcription cache key, so changes to the loaded backend/model "
-        "automatically partition the ``message_transcriptions`` cache."
+        "Clients that cache transcriptions can key the cache on the "
+        "reported backend and model, so a change of either partitions "
+        "the cache automatically."
     ),
     tags=["transcription"],
 )
@@ -126,8 +126,8 @@ async def info() -> InfoResponse:
         "  entries about new people).\n"
         "- ``initial_prompt`` *(optional)* — short text snippet (≤ ~200 "
         "  chars) passed as Whisper's ``initial_prompt`` to bias the "
-        "  recogniser toward its vocabulary/style. The pipeline uses this "
-        "  to forward prior-message chat context per conversation, which "
+        "  recogniser toward its vocabulary/style. Useful for forwarding "
+        "  the preceding messages of a conversation as context, which "
         "  helps proper nouns and topical jargon get transcribed "
         "  consistently.\n\n"
         "**Hallucination filter**: after inference, the sidecar runs the "
@@ -178,12 +178,9 @@ async def transcribe(
     initial_prompt: str | None = Form(
         None,
         description=(
-            "Whisper ``initial_prompt`` — a short text snippet (≤ ~200 "
-            "chars) that biases the recogniser toward its vocabulary and "
-            "style. The chronicle pipeline uses this to pass the previous "
-            "few messages of the same chat as context, so names that "
-            "already appeared in-thread get spelled correctly without "
-            "editing the global bias list."
+            "Short text (about 200 characters) passed to Whisper as "
+            "context, for example the preceding messages of a conversation, "
+            "so names that already came up are spelled the same way."
         ),
         examples=["Hallo Anna, kommst du morgen mit nach Hamburg?"],
     ),

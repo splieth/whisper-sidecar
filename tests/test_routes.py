@@ -5,10 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
+
 from whisper_sidecar import routes as routes_module
 from whisper_sidecar import state
 from whisper_sidecar.app import app
-from fastapi.testclient import TestClient
 
 
 @pytest.fixture
