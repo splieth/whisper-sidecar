@@ -11,8 +11,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from chronicle_pipeline.config import VadConfig
+
 from whisper_sidecar import preprocess
+from whisper_sidecar.config import VadConfig
 
 
 def _make_wav(path: Path, *, duration_s: float = 1.0, sample_rate: int = 16_000) -> None:

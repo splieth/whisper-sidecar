@@ -1,18 +1,7 @@
 """Silero VAD pre-pass: cut silence out of the audio before Whisper sees it.
 
-Trims silence and non-speech segments from the uploaded audio BEFORE the
-configured Whisper backend ever sees it. Two payoffs:
-
-- Less inference time on long clips with pre/post silence.
-- Far fewer silence-induced German Whisper hallucinations
-  (``"Vielen Dank fürs Zuschauen"``, ``"Untertitel von …"``); the
-  existing blocklist filter becomes a second line of defence rather
-  than the only one.
-
-Mirrors ``backend/chronicle_api/services/vad.py``: ffmpeg-decodes to
-16 kHz mono float32 PCM, runs Silero, and concatenates the speech
-segments back into a tiny WAV tempfile via Python's stdlib ``wave``
-(no second ffmpeg invocation).
+That saves inference time and removes most of the silence that makes
+Whisper hallucinate.
 """
 
 from __future__ import annotations
@@ -25,7 +14,8 @@ import wave
 from pathlib import Path
 
 import numpy as np
-from chronicle_pipeline.config import VadConfig
+
+from .config import VadConfig
 
 logger = logging.getLogger(__name__)
 

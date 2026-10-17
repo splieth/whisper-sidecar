@@ -13,7 +13,7 @@ from .config import load_config
 
 def main() -> None:
     logging.basicConfig(
-        level=os.getenv("CHRONICLE_LOG_LEVEL", "INFO"),
+        level=os.getenv("WHISPER_SIDECAR_LOG_LEVEL", "INFO"),
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
     try:
@@ -27,7 +27,7 @@ def main() -> None:
         "whisper_sidecar.app:app",
         host=server.bind_host,
         port=server.bind_port,
-        log_level=os.getenv("CHRONICLE_LOG_LEVEL", "info").lower(),
+        log_level=os.getenv("WHISPER_SIDECAR_LOG_LEVEL", "info").lower(),
     )
 
 

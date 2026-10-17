@@ -1,0 +1,50 @@
+# whisper-sidecar configuration.
+#
+# Copy to config.yaml (git-ignored) and adjust, or point
+# WHISPER_SIDECAR_CONFIG at a file elsewhere. Only the two blocks below
+# are read; any other top-level key is ignored, so the file can be
+# shared with an application that keeps its own settings next to them.
+
+transcription:
+  # openai | faster-whisper | mlx-whisper | disabled
+  backend: faster-whisper
+
+  # Names and words the model tends to mishear. Applied to every
+  # backend via its best mechanism (OpenAI / MLX: prompt, faster-whisper:
+  # hotwords). A request can override these with its own `bias` field.
+  bias:
+    names: []
+    words: []
+
+  # Drop known Whisper hallucinations (subtitle credits, looping phrases).
+  filter_hallucinations: true
+
+  # Silero VAD pre-pass: trim silence before Whisper sees the audio.
+  vad:
+    enabled: true
+    threshold: 0.5
+    min_speech_ms: 250
+    min_silence_ms: 500
+    speech_pad_ms: 30
+
+  # OpenAI Whisper API (cloud, paid). Prefer the OPENAI_API_KEY
+  # environment variable over putting a key in this file.
+  openai:
+    api_key: ""
+    model: whisper-1
+
+  # faster-whisper (local, CTranslate2; CPU or CUDA)
+  faster_whisper:
+    model: base            # tiny | base | small | medium | large-v3
+    device: auto
+    compute_type: auto
+    language: null         # e.g. "de"; null = auto-detect
+
+  # mlx-whisper (local, Apple Silicon only)
+  mlx_whisper:
+    model: large-v3-turbo
+    language: null
+
+transcription_server:
+  bind_host: 127.0.0.1
+  bind_port: 7702

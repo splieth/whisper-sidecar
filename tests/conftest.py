@@ -1,28 +1,38 @@
-"""Shared fixtures for the sidecar test suite.
-
-Note: we deliberately do NOT add an ``__init__.py`` next to this file —
-pipeline/tests/ already has one, and adding a second would collide on the
-``tests`` package name during pytest collection. As a consequence, tests
-cannot ``from tests.conftest import …``; instead, helpers are exposed as
-fixtures (factory callables) and tests inject them via parameters.
-"""
+"""Shared fixtures. The tests are plain modules, so helpers come as fixtures."""
 
 from __future__ import annotations
 
+import sys
+import types
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import pytest
-from chronicle_pipeline.config import (
+
+from whisper_sidecar import state
+from whisper_sidecar.config import (
     BiasConfig,
     Config,
-    ContextPromptConfig,
     TranscriptionConfig,
     VadConfig,
 )
-from chronicle_pipeline.transcription.base import BiasHints
-from whisper_sidecar import state
 from whisper_sidecar.state import BackendMeta
+from whisper_sidecar.types import BiasHints
+
+
+def _mlx_unavailable(*_args: Any, **_kwargs: Any) -> Any:
+    raise RuntimeError("mlx-whisper is not available on this platform")
+
+
+# mlx-whisper only exists for Apple Silicon. Its tests fake
+# ``mlx_whisper.transcribe`` anyway, so a stub module is enough elsewhere.
+try:
+    import mlx_whisper  # noqa: F401
+except Exception:  # noqa: BLE001 — ImportError, or a missing native library
+    _stub = types.ModuleType("mlx_whisper")
+    _stub.transcribe = _mlx_unavailable  # type: ignore[attr-defined]
+    sys.modules["mlx_whisper"] = _stub
 
 
 @dataclass
@@ -55,9 +65,7 @@ def make_config():
         bias_names: tuple[str, ...] = (),
         bias_words: tuple[str, ...] = (),
         filter_hallucinations: bool = True,
-        context_prompt_enabled: bool = True,
-        # Default-OFF for tests so existing route tests don't need VAD mocks;
-        # the VAD-specific tests opt in explicitly via wire_backend(..., vad_enabled=True).
+        # Off by default, so route tests need no VAD mocks.
         vad_enabled: bool = False,
     ) -> Config:
         return Config(
@@ -65,7 +73,6 @@ def make_config():
                 backend=backend,
                 bias=BiasConfig(names=list(bias_names), words=list(bias_words)),
                 filter_hallucinations=filter_hallucinations,
-                context_prompt=ContextPromptConfig(enabled=context_prompt_enabled),
                 vad=VadConfig(enabled=vad_enabled),
             ),
         )

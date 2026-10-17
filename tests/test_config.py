@@ -1,16 +1,11 @@
-"""Tests for the sidecar's config-locator.
-
-``load_config()`` honours ``CHRONICLE_CONFIG_PATH``, otherwise walks
-up from cwd looking for ``config.yaml`` next to a ``.git`` directory.
-Tests use ``monkeypatch.setenv`` + ``monkeypatch.chdir`` to drive
-both branches without touching the real filesystem.
-"""
+"""Tests for the config models and ``load_config()``."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 import pytest
+
 from whisper_sidecar.config import load_config
 
 _MINIMAL_YAML = "transcription:\n  backend: disabled\n"
@@ -23,7 +18,7 @@ class TestLoadConfig:
         # given
         cfg_file = tmp_path / "custom.yaml"
         cfg_file.write_text(_MINIMAL_YAML)
-        monkeypatch.setenv("CHRONICLE_CONFIG_PATH", str(cfg_file))
+        monkeypatch.setenv("WHISPER_SIDECAR_CONFIG", str(cfg_file))
 
         # when
         config = load_config()
@@ -39,7 +34,7 @@ class TestLoadConfig:
         (tmp_path / "config.yaml").write_text(_MINIMAL_YAML)
         nested = tmp_path / "subdir" / "deeper"
         nested.mkdir(parents=True)
-        monkeypatch.delenv("CHRONICLE_CONFIG_PATH", raising=False)
+        monkeypatch.delenv("WHISPER_SIDECAR_CONFIG", raising=False)
         monkeypatch.chdir(nested)
 
         # when
@@ -54,7 +49,7 @@ class TestLoadConfig:
         # given — a cwd with no config.yaml and no .git ancestor
         isolated = tmp_path / "nothing-here"
         isolated.mkdir()
-        monkeypatch.delenv("CHRONICLE_CONFIG_PATH", raising=False)
+        monkeypatch.delenv("WHISPER_SIDECAR_CONFIG", raising=False)
         monkeypatch.chdir(isolated)
 
         # when / then
@@ -71,7 +66,7 @@ class TestLoadConfig:
         cwd_dir.mkdir()
         (cwd_dir / "config.yaml").write_text("transcription:\n  backend: mlx-whisper\n")
         (cwd_dir / ".git").mkdir()
-        monkeypatch.setenv("CHRONICLE_CONFIG_PATH", str(env_cfg))
+        monkeypatch.setenv("WHISPER_SIDECAR_CONFIG", str(env_cfg))
         monkeypatch.chdir(cwd_dir)
 
         # when
