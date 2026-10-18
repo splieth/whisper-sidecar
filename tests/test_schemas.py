@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import pytest
+from pydantic import ValidationError
+
 from whisper_sidecar.schemas import (
     BiasConfig,
     ErrorResponse,
@@ -10,7 +12,6 @@ from whisper_sidecar.schemas import (
     InfoResponse,
     TranscribeResponse,
 )
-from pydantic import ValidationError
 
 
 class TestHealthResponse:

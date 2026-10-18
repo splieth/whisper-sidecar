@@ -20,11 +20,11 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     reports its real identity from the first request rather than after
     the first ``/v1/transcribe``.
 
-    Without this, a pipeline run started against a freshly-booted
-    sidecar probes ``/v1/info`` before any transcribe call has run,
-    sees ``backend=None`` and ``model=None``, and caches every
-    transcription under the orphan key ``(msg_id, "sidecar", "unknown")``
-    — invisible to any future lookup. Moving the model load from
+    Without this, a client that probes ``/v1/info`` on a freshly-booted
+    sidecar before any transcribe call has run sees ``backend=None``
+    and ``model=None``. A client that keys a transcription cache on
+    those values would then file every result under an "unknown" key
+    that no later lookup matches. Moving the model load from
     request-time to startup-time also turns "first transcribe hangs for
     minutes" into "launchd takes minutes to mark the service ready",
     which is the right shape for an unattended service.
@@ -46,12 +46,11 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(
-    title="Chronicle Transcription Server",
+    title="Whisper Sidecar",
     description=(
-        "HTTP sidecar that owns all Whisper inference for the Chronicle "
-        "workspace. Both the chat-archive pipeline (`chronicle_pipeline`) "
-        "and the journal-voicenote flow in the chronicle backend call this "
-        "service so the Whisper model is loaded exactly once per machine."
+        "HTTP sidecar that owns all Whisper inference on a machine. "
+        "Every client that needs speech-to-text calls this service, so "
+        "the Whisper model is loaded exactly once per machine."
     ),
     version="0.1.0",
     openapi_tags=[

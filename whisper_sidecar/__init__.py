@@ -1,1 +1,1 @@
-"""HTTP sidecar exposing chronicle_pipeline.transcription over localhost."""
+"""HTTP sidecar that owns Whisper inference behind one small API."""

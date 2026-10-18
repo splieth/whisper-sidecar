@@ -1,18 +1,9 @@
-"""Tests for the sidecar's startup lifespan.
-
-The lifespan pre-warms the transcription backend so ``/v1/info`` reports
-its real ``backend`` + ``model`` from the first request — not after the
-first ``/v1/transcribe``. Without this, the pipeline's ``SidecarBackend``
-sees null values during its initial ``/v1/info`` probe and caches every
-transcription under the orphan key ``(msg_id, "sidecar", "unknown")``.
-
-The ``reset_state`` autouse fixture (in conftest) wipes
-``state.backend`` / ``state.backend_meta`` between tests.
-"""
+"""Tests for the startup lifespan."""
 
 from __future__ import annotations
 
 import pytest
+
 from whisper_sidecar import state
 from whisper_sidecar.app import app, lifespan
 
@@ -50,10 +41,6 @@ class TestLifespan:
 
         # when / then — no exception escapes the lifespan
         async with lifespan(app):
-            # backend stays None; /v1/info will report nulls (and the
-            # pipeline-side validation will refuse to proceed — that's
-            # the correct fail-loud behavior for a deliberately-disabled
-            # sidecar).
             assert state.backend is None
             assert state.backend_meta.name is None
 
