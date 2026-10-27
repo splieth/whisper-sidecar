@@ -1,0 +1,15 @@
+# Local configuration (may hold an API key)
+config.yaml
+
+__pycache__/
+*.py[cod]
+.venv/
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+.DS_Store
+.claude/

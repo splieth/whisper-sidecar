@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+
 from whisper_sidecar import __main__ as main_mod
 
 

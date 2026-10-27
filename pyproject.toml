@@ -1,27 +1,40 @@
 [project]
-name = "chronicle-transcription-server"
+name = "whisper-sidecar"
 version = "0.1.0"
-description = "HTTP sidecar that owns all Whisper inference (faster-whisper / mlx-whisper / openai)."
+description = "HTTP sidecar that owns Whisper inference (faster-whisper / mlx-whisper / OpenAI) behind one small API."
+readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
-    # chronicle-pipeline provides BiasHints + TranscriptionBackend Protocol
-    # that the in-process backends in this package implement. It does NOT
-    # bring the Whisper packages anymore — those are sidecar-only now.
-    "chronicle-pipeline",
     "fastapi[standard]>=0.115.0",
     "uvicorn>=0.30",
     "python-multipart>=0.0.9",
-    # Whisper inference deps. Previously transitive via chronicle-pipeline;
-    # declared here now that the pipeline no longer imports any of them.
+    "pydantic>=2.9.0",
+    "pyyaml>=6.0",
+    # Whisper backends. Each is imported lazily, only when config.yaml
+    # selects it.
     "faster-whisper>=1.0.0",
-    "mlx-whisper>=0.4.0",
+    # MLX only exists for Apple Silicon; everywhere else the package is
+    # skipped and the mlx-whisper backend is unavailable.
+    "mlx-whisper>=0.4.0; sys_platform == 'darwin' and platform_machine == 'arm64'",
     "openai>=2.24.0",
     # VAD pre-pass: trims silence/non-speech before Whisper inference.
     # silero-vad pulls torch in transitively; pinned to the CPU-only wheel
-    # index below (mirrors backend/pyproject.toml's setup).
+    # index below.
     "silero-vad>=5.1",
     "torch>=2.0",
     "numpy>=2.0",
+]
+
+[project.scripts]
+whisper-sidecar = "whisper_sidecar.__main__:main"
+
+[dependency-groups]
+dev = [
+    "ruff>=0.6.0",
+    "mypy>=1.11.0",
+    "types-pyyaml>=6.0.0",
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.24",
 ]
 
 [build-system]
@@ -37,7 +50,36 @@ url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.uv.sources]
-chronicle-pipeline = { workspace = true, editable = true }
-# Force CPU-only torch wheels for the sidecar (mlx-whisper already runs on
-# Apple's GPU/ANE; we don't need the ~5 GB CUDA stack just for Silero VAD).
+# Force CPU-only torch wheels (mlx-whisper already runs on Apple's
+# GPU/ANE; the ~5 GB CUDA stack is not needed just for Silero VAD).
 torch = { index = "pytorch-cpu" }
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "UP"]
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+warn_return_any = true
+warn_unused_configs = true
+# Kept from the monorepo this package was split out of: strict for the
+# real-bug categories, without requiring annotations on every function.
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+disallow_untyped_calls = false
+disallow_any_generics = false
+
+[[tool.mypy.overrides]]
+module = ["silero_vad", "mlx_whisper", "faster_whisper"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -q"
+# ``async def test_*`` works without explicit @pytest.mark.asyncio.
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

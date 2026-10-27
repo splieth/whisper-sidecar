@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+
 from whisper_sidecar.backends import ffmpeg
 from whisper_sidecar.backends.ffmpeg import to_wav
 
