@@ -1,7 +1,15 @@
 # whisper-sidecar
 
-A small HTTP service that runs Whisper, so the model is loaded once
-and every client shares it.
+A small HTTP service that runs Whisper for everything else on the
+machine. Clients upload audio and get text back, so the model is loaded
+once and stays warm.
+
+It can transcribe with faster-whisper (CPU or CUDA, the default),
+mlx-whisper (Apple Silicon) or OpenAI's API (needs `OPENAI_API_KEY`).
+Silence is trimmed with Silero VAD before the model sees the audio, and
+the usual Whisper hallucinations (subtitle credits, looping phrases) are
+dropped afterwards. You can also give it names and words it tends to
+mishear.
 
 ## Architecture
 
@@ -27,3 +35,95 @@ flowchart TD
     openai --> filter
     filter --> response
 ```
+
+## Setup
+
+You need Python 3.14+, [uv](https://docs.astral.sh/uv/) and `ffmpeg` on
+`PATH`.
+
+    make install
+    cp config.example.yaml config.yaml    # then pick a backend and model
+    make run
+
+    curl -F file=@voicenote.opus http://127.0.0.1:7702/v1/transcribe
+
+The first start downloads the model and can take a while.
+
+## API
+
+`POST /v1/transcribe` is a multipart upload with these fields:
+
+- `file`: the audio, in any format ffmpeg can decode.
+- `bias` (optional): JSON like `{"names": [...], "words": [...]}`. It
+  replaces the bias hints from the config for this request.
+- `initial_prompt` (optional): text Whisper gets as context, for example
+  the previous messages of a conversation.
+
+```json
+{
+  "text": "Hallo Anna, wie geht's?",
+  "backend": "faster-whisper",
+  "model": "large-v3",
+  "duration_ms": 1854,
+  "filtered_reason": null,
+  "vad_trimmed_ms": 420
+}
+```
+
+`text` is `null` when there is nothing usable. `filtered_reason` then
+says why: `silence` if the VAD found no speech, `blocklist` or
+`repetition` if the output was a hallucination.
+
+If the backend is disabled, the answer is `503`.
+
+Requests are transcribed one at a time, so concurrent uploads queue.
+
+`GET /healthz` and `GET /v1/info` report what is loaded. The full schema
+is at `/docs`.
+
+## Configuration
+
+`config.example.yaml` documents every key. The sidecar uses the file in
+`WHISPER_SIDECAR_CONFIG` if that is set. Otherwise it looks for
+`config.yaml` in the working directory and then in its parents, up to
+the repository root.
+
+It reads the `transcription:` and `transcription_server:` blocks and
+ignores every other top-level key. That lets it share the config file of
+the application it serves.
+
+`WHISPER_SIDECAR_LOG_LEVEL` sets the log level (default `INFO`).
+
+There is no authentication and no upload size limit. The sidecar binds
+to `127.0.0.1` by default. Leave it there unless you trust everything
+that can reach the port.
+
+## Running as a launchd service (macOS)
+
+    make service-install
+    make service-status
+    make service-uninstall
+
+This installs a user job that starts at login and is kept alive. You can
+set `LABEL`, `LOG_DIR`, `LOG_NAME` and `CONFIG` on the command line;
+`make help` shows the current values. If you change `LABEL`, pass it to
+`service-status` and `service-uninstall` too.
+
+### Serving another application
+
+An application that restarts the sidecar or shows its logs expects its
+own launchd label and log location. Pass them to `service-install`, and
+point `CONFIG` at the application's config file if it already has the
+two blocks the sidecar reads:
+
+    make service-install \
+        LABEL=com.example.transcription \
+        LOG_DIR=$HOME/Library/Logs/example \
+        LOG_NAME=transcription \
+        CONFIG=/path/to/app/config.yaml
+
+## Development
+
+    make check        # ruff, mypy, pytest
+
+The tests fake the backends and never load a real model.
