@@ -89,8 +89,7 @@ class TestBlocklist:
         assert reason == "blocklist"
 
     def test_substring_match_filters_longer_text(self) -> None:
-        # given — real-world: Whisper sometimes prefixes the artefact with a
-        # tiny fragment of legit speech. Better to filter than to keep.
+        # given — so little text next to the artefact that it is not worth keeping
         text = "Hallo. Vielen Dank fürs Zuschauen und bis zum nächsten Video."
 
         # when
@@ -99,6 +98,34 @@ class TestBlocklist:
         # then
         assert clean is None
         assert reason == "blocklist"
+
+    def test_artefact_is_cut_out_of_a_longer_transcript(self) -> None:
+        # given — a real recording with a subtitle credit hallucinated
+        # over the silence at its end
+        speech = (
+            "Ich wollte dir nur kurz sagen, dass wir morgen um neun am Bahnhof sind "
+            "und dann zusammen weiterfahren."
+        )
+        text = f"{speech} Untertitel der Amara.org-Community"
+
+        # when
+        clean, reason = filter_hallucinations(text)
+
+        # then — the recording survives, the credit does not
+        assert clean == speech
+        assert reason is None
+
+    def test_artefact_in_the_middle_of_a_longer_transcript_is_cut_out(self) -> None:
+        # given
+        before = "Wir treffen uns morgen um neun am Bahnhof und fahren dann weiter."
+        after = "Sag bitte Bescheid, ob das für dich passt."
+
+        # when
+        clean, reason = filter_hallucinations(f"{before} Vielen Dank fürs Zuschauen! {after}")
+
+        # then
+        assert clean == f"{before} {after}"
+        assert reason is None
 
 
 class TestRepetitionLoop:
@@ -134,3 +161,28 @@ class TestRepetitionLoop:
         # then
         assert clean is not None
         assert reason is None
+
+    def test_loop_inside_a_longer_transcript_is_collapsed(self) -> None:
+        # given — Whisper got stuck for a moment in an otherwise fine recording
+        speech = (
+            "Wir treffen uns morgen um neun am Bahnhof und fahren dann zusammen weiter nach Kiel."
+        )
+        text = f"{speech} {'Das ist gut. ' * 5}Bis dann."
+
+        # when
+        clean, reason = filter_hallucinations(text)
+
+        # then — the loop shrinks to one occurrence, the rest stays
+        assert clean == f"{speech} Das ist gut. Bis dann."
+        assert reason is None
+
+    def test_loop_that_makes_up_half_the_text_is_filtered(self) -> None:
+        # given — 4 words of speech against 15 words of loop
+        text = f"Hallo, hier ist Anna. {'das ist gut ' * 5}"
+
+        # when
+        clean, reason = filter_hallucinations(text)
+
+        # then
+        assert clean is None
+        assert reason == "repetition"

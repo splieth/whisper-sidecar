@@ -1,24 +1,21 @@
 """Post-Whisper filter for known hallucination patterns.
 
-Whisper is trained on a corpus heavy in YouTube auto-captions and
-periodically emits artefacts from that training data: subtitle credits,
-looping sign-off phrases, short phrases repeated over silence or music.
+Whisper sometimes emits artefacts of its YouTube-caption training data:
+subtitle credits, sign-off phrases, a short phrase looping over silence.
 
-``filter_hallucinations(text)`` either returns the original text
-unchanged, or returns ``None`` plus a short tag describing why it was
-rejected. The ``/v1/transcribe`` route calls it between the backend's
-inference and the HTTP response; a rejection becomes ``"text": null``
-with ``filtered_reason`` set on the wire.
+An artefact inside a longer transcript is cut out and the rest is kept.
+A short text around an artefact is dropped whole, because the few words
+next to it are rarely real speech.
 """
 
 from __future__ import annotations
 
+import logging
 import re
 
-# Well-known German YouTube-auto-caption artefacts that Whisper occasionally
-# produces on unintelligible / silent / music audio. Match is case-
-# insensitive, whitespace-normalised, substring-based. A small English
-# entry handles the analogous "Thanks for watching" pattern.
+logger = logging.getLogger(__name__)
+
+# Matched case-insensitively, with whitespace normalised, anywhere in the text.
 KNOWN_HALLUCINATIONS: tuple[str, ...] = (
     "untertitel von stephanie geiges",
     "untertitelung im auftrag des zdf",
@@ -32,54 +29,61 @@ KNOWN_HALLUCINATIONS: tuple[str, ...] = (
     "thanks for watching",
 )
 
-_WHITESPACE = re.compile(r"\s+")
+# Fewer words than this next to a blocklist phrase: drop the whole text.
+_MIN_WORDS_WORTH_KEEPING = 10
 _REPETITION_NGRAM = 3
 _REPETITION_THRESHOLD = 4  # same 3-gram ≥ 4× consecutive → loop
 
+_BLOCKLIST = re.compile(
+    r"\s*(?:"
+    + "|".join(
+        r"\s+".join(re.escape(word) for word in marker.split()) for marker in KNOWN_HALLUCINATIONS
+    )
+    + r")[.!?…]*\s*",
+    re.IGNORECASE,
+)
+_WORD = re.compile(r"\w+")
+
 
 def filter_hallucinations(text: str | None) -> tuple[str | None, str | None]:
-    """Inspect Whisper output; return ``(clean_text, reason)``.
-
-    ``reason`` is ``None`` when the text passes through unchanged. A
-    non-empty reason means ``clean_text`` is ``None`` and the caller
-    should treat the transcription as missing.
-    """
+    """Return ``(text_to_keep, None)`` or ``(None, reason)``."""
     if text is None or not text.strip():
         return text, None
 
-    normalised = _WHITESPACE.sub(" ", text).strip().lower()
-
-    for marker in KNOWN_HALLUCINATIONS:
-        if marker in normalised:
+    without_markers, hits = _BLOCKLIST.subn(" ", text)
+    if hits:
+        if len(_WORD.findall(without_markers)) < _MIN_WORDS_WORTH_KEEPING:
             return None, "blocklist"
+        logger.info("Cut %d known hallucination phrase(s) out of a longer transcript", hits)
+        text = without_markers.strip()
 
-    if _has_repetition_loop(normalised):
-        return None, "repetition"
+    tokens = text.split()
+    collapsed = False
+    while (loop := _find_repetition_loop(tokens)) is not None:
+        start, end = loop
+        if (end - start) * 2 >= len(tokens):
+            return None, "repetition"
+        tokens = tokens[: start + _REPETITION_NGRAM] + tokens[end:]
+        collapsed = True
+    if collapsed:
+        logger.info("Collapsed a repetition loop inside a longer transcript")
+        text = " ".join(tokens)
 
     return text, None
 
 
-def _has_repetition_loop(normalised: str) -> bool:
-    """Return True when the same N-gram repeats ≥ threshold times back-to-back.
-
-    Catches the classic Whisper looping failure mode (``"das ist gut. das
-    ist gut. das ist gut. …"``) without flagging ordinary repetition
-    like ``"ja, ja, ja"`` (a 1-gram, not a 3-gram).
+def _find_repetition_loop(tokens: list[str]) -> tuple[int, int] | None:
+    """Token range ``(start, end)`` of the first N-gram repeated ≥ threshold
+    times back-to-back, or ``None``. A repeated single word ("ja, ja, ja")
+    does not count.
     """
-    tokens = normalised.split()
-    if len(tokens) < _REPETITION_NGRAM * _REPETITION_THRESHOLD:
-        return False
-
-    for start in range(len(tokens) - _REPETITION_NGRAM * _REPETITION_THRESHOLD + 1):
-        window = tuple(tokens[start : start + _REPETITION_NGRAM])
-        hits = 1
-        cursor = start + _REPETITION_NGRAM
-        while cursor + _REPETITION_NGRAM <= len(tokens):
-            if tuple(tokens[cursor : cursor + _REPETITION_NGRAM]) == window:
-                hits += 1
-                cursor += _REPETITION_NGRAM
-                if hits >= _REPETITION_THRESHOLD:
-                    return True
-            else:
-                break
-    return False
+    n = _REPETITION_NGRAM
+    lowered = [token.lower() for token in tokens]
+    for start in range(len(lowered) - n * _REPETITION_THRESHOLD + 1):
+        window = lowered[start : start + n]
+        end = start + n
+        while lowered[end : end + n] == window:
+            end += n
+        if (end - start) // n >= _REPETITION_THRESHOLD:
+            return start, end
+    return None

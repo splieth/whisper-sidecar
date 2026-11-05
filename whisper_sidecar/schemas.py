@@ -144,13 +144,12 @@ class TranscribeResponse(BaseModel):
     filtered_reason: str | None = Field(
         None,
         description=(
-            "Reason the output was rejected, when ``text`` is ``null``:\n\n"
-            "- ``blocklist`` / ``repetition`` — the post-hoc hallucination "
-            "filter caught a known German Whisper artefact or a looping "
-            "phrase.\n"
-            "- ``silence`` — the VAD pre-pass found no speech in the audio, "
-            "so Whisper was never invoked.\n\n"
-            "``null`` when ``text`` is populated."
+            "Why ``text`` is ``null``:\n\n"
+            "- ``blocklist`` / ``repetition`` — the hallucination filter "
+            "found little or nothing besides a known Whisper artefact or a "
+            "looping phrase.\n"
+            "- ``silence`` — the VAD found no speech, so Whisper never ran.\n\n"
+            "``null`` otherwise."
         ),
         examples=["blocklist"],
     )

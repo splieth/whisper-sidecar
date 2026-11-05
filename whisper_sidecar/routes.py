@@ -132,10 +132,12 @@ async def info() -> InfoResponse:
         "  consistently.\n\n"
         "**Hallucination filter**: after inference, the sidecar runs the "
         "output through a small filter that detects known Whisper failure "
-        "modes (German YouTube-subtitle artefacts, looping phrases). When "
-        "it fires, ``text`` is ``null`` and ``filtered_reason`` names the "
-        'rule. Callers should treat ``null`` text as "no transcription '
-        'available" — same shape as silent audio.\n\n'
+        "modes (German YouTube-subtitle artefacts, looping phrases). An "
+        "artefact inside a longer transcript is cut out. When nothing "
+        "worth keeping is left, ``text`` is ``null`` and "
+        "``filtered_reason`` names the rule. Callers should treat "
+        '``null`` text as "no transcription available" — same shape as '
+        "silent audio.\n\n"
         "**Example**\n\n"
         "```\n"
         "curl -X POST http://127.0.0.1:7702/v1/transcribe \\\n"
