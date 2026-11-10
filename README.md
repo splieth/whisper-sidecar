@@ -126,4 +126,5 @@ two blocks the sidecar reads:
 
     make check        # ruff, mypy, pytest
 
-The tests fake the backends and never load a real model.
+The tests fake the backends and never load a real model. They do need
+`ffmpeg`.

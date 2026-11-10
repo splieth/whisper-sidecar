@@ -23,6 +23,10 @@ jobs:
         with:
           enable-cache: true
 
+      # The VAD pre-pass tests decode real audio through ffmpeg.
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
       - name: Install dependencies
         run: uv sync --locked
 
