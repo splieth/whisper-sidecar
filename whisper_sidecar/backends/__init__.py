@@ -34,9 +34,11 @@ def build_inner_backend(config) -> TranscriptionBackend | None:
     if tc.backend == "mlx-whisper":
         from .mlx_whisper_backend import MLXWhisperBackend
 
-        backend = MLXWhisperBackend(
+        mlx_backend = MLXWhisperBackend(
             model=tc.mlx_whisper.model,
             language=tc.mlx_whisper.language,
         )
+        mlx_backend.load()
+        backend = mlx_backend
         return backend
     raise ValueError(f"Unknown transcription backend: {tc.backend}")

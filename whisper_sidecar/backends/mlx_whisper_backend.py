@@ -4,6 +4,7 @@ import logging
 from pathlib import Path
 
 import mlx_whisper
+import numpy as np
 
 from ..types import BiasHints
 from .bias import format_openai_prompt
@@ -34,6 +35,14 @@ class MLXWhisperBackend:
         self._repo = _MODEL_MAP.get(model, model)
         self._language = language
         logger.info(f"MLX-Whisper backend: model={self._repo}, language={self._language or 'auto'}")
+
+    def load(self) -> None:
+        """Load the model now. mlx-whisper only loads it when it first
+        transcribes, so transcribe one second of silence."""
+        kwargs: dict = {"path_or_hf_repo": self._repo}
+        if self._language:
+            kwargs["language"] = self._language
+        mlx_whisper.transcribe(np.zeros(16_000, dtype=np.float32), **kwargs)
 
     def transcribe(
         self,

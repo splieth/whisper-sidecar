@@ -54,16 +54,37 @@ class TestBuildInnerBackend:
         assert result is not None
         assert result.name == "faster-whisper"
 
-    def test_mlx_whisper_branch_returns_mlx_instance(self, make_config) -> None:
-        # given
-        config = make_config(backend="mlx-whisper")
+    def test_mlx_whisper_branch_returns_loaded_mlx_instance(
+        self, make_config, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # given — mlx-whisper loads a model the first time it transcribes
+        # with it, so the dispatcher has to run one transcription up front
+        import whisper_sidecar.backends.mlx_whisper_backend as mlx_mod
 
-        # when — mlx backend's __init__ does no heavy work; only transcribe loads the model
+        warmups: list[dict[str, Any]] = []
+
+        def fake_transcribe(audio: Any, **kwargs: Any) -> dict:
+            warmups.append({"samples": len(audio), **kwargs})
+            return {"text": ""}
+
+        monkeypatch.setattr(mlx_mod.mlx_whisper, "transcribe", fake_transcribe)
+        config = make_config(backend="mlx-whisper")
+        config.transcription.mlx_whisper.model = "tiny"
+        config.transcription.mlx_whisper.language = "de"
+
+        # when
         result = build_inner_backend(config)
 
         # then
         assert result is not None
         assert result.name == "mlx-whisper"
+        assert warmups == [
+            {
+                "samples": 16_000,
+                "path_or_hf_repo": "mlx-community/whisper-tiny-mlx",
+                "language": "de",
+            }
+        ]
 
     def test_openai_branch_returns_openai_instance(self, make_config) -> None:
         # given
