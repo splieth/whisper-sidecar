@@ -18,8 +18,16 @@ class BiasHints:
         return not self.names and not self.words
 
 
+class TranscriptionError(RuntimeError):
+    """A backend could not transcribe the audio it was given."""
+
+
 class TranscriptionBackend(Protocol):
-    """Protocol that every transcription backend must satisfy."""
+    """Protocol that every transcription backend must satisfy.
+
+    ``transcribe`` returns ``None`` when the audio holds nothing to
+    transcribe and raises ``TranscriptionError`` when the attempt fails.
+    """
 
     # Properties, so a backend may implement them as plain attributes or
     # as read-only properties; mypy rejects the latter otherwise.

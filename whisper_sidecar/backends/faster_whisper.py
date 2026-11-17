@@ -5,7 +5,7 @@ from pathlib import Path
 
 from faster_whisper import WhisperModel
 
-from ..types import BiasHints
+from ..types import BiasHints, TranscriptionError
 from .bias import format_faster_whisper_hotwords
 
 logger = logging.getLogger(__name__)
@@ -36,8 +36,7 @@ class FasterWhisperBackend:
         initial_prompt: str | None = None,
     ) -> str | None:
         if not audio_path.exists():
-            logger.warning(f"Audio file not found for transcription: {audio_path}")
-            return None
+            raise TranscriptionError(f"Audio file not found: {audio_path}")
 
         try:
             hotwords = format_faster_whisper_hotwords(bias)
@@ -54,5 +53,4 @@ class FasterWhisperBackend:
             text = " ".join(segment.text.strip() for segment in segments).strip()
             return text or None
         except Exception as e:
-            logger.error(f"faster-whisper transcription failed for {audio_path.name}: {e}")
-            return None
+            raise TranscriptionError(f"faster-whisper failed: {e}") from e

@@ -74,7 +74,8 @@ The first start downloads the model and can take a while.
 says why: `silence` if the VAD found no speech, `blocklist` or
 `repetition` if the output was a hallucination.
 
-If the backend is disabled, the answer is `503`.
+A transcription that fails is answered with `502`. If the backend is
+disabled, the answer is `503`.
 
 Requests are transcribed one at a time, so concurrent uploads queue.
 

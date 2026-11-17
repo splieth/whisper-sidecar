@@ -22,7 +22,7 @@ from .schemas import (
     InfoResponse,
     TranscribeResponse,
 )
-from .types import BiasHints, TranscriptionBackend
+from .types import BiasHints, TranscriptionBackend, TranscriptionError
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +53,15 @@ def _transcribe_blocking(
             words=tuple(config.transcription.bias.words),
         )
     return backend.transcribe(audio_path, bias_override, initial_prompt=initial_prompt)
+
+
+def _shorten(message: str, limit: int = 600) -> str:
+    """Cut the middle out of a long error message: the backend's name is
+    at its start, the cause (after a whole ffmpeg log, say) at its end."""
+    if len(message) <= limit:
+        return message
+    head = limit // 3
+    return f"{message[:head].rstrip()} … {message[-(limit - head) :].lstrip()}"
 
 
 # ── Routes ──────────────────────────────────────────────────────────────────
@@ -138,6 +147,8 @@ async def info() -> InfoResponse:
         "``filtered_reason`` names the rule. Callers should treat "
         '``null`` text as "no transcription available" — same shape as '
         "silent audio.\n\n"
+        "**Errors**: a transcription that fails is answered with ``502``, "
+        "never with ``null`` text.\n\n"
         "**Example**\n\n"
         "```\n"
         "curl -X POST http://127.0.0.1:7702/v1/transcribe \\\n"
@@ -151,6 +162,10 @@ async def info() -> InfoResponse:
         400: {
             "model": ErrorResponse,
             "description": "Empty upload or malformed ``bias`` JSON.",
+        },
+        502: {
+            "model": ErrorResponse,
+            "description": "The backend failed to transcribe the audio.",
         },
         503: {
             "model": ErrorResponse,
@@ -255,13 +270,17 @@ async def transcribe(
 
         async with state.inference_semaphore:
             started = time.time()
-            raw_text = await asyncio.to_thread(
-                _transcribe_blocking,
-                backend,
-                inference_input,
-                bias_hints,
-                initial_prompt,
-            )
+            try:
+                raw_text = await asyncio.to_thread(
+                    _transcribe_blocking,
+                    backend,
+                    inference_input,
+                    bias_hints,
+                    initial_prompt,
+                )
+            except TranscriptionError as e:
+                logger.error("Transcription of %s failed: %s", file.filename or "<upload>", e)
+                raise HTTPException(status_code=502, detail=_shorten(str(e))) from e
             duration_ms = int((time.time() - started) * 1000)
     finally:
         for path in (tmp_path, vad_path):

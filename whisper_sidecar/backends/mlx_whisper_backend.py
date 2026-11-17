@@ -6,7 +6,7 @@ from pathlib import Path
 import mlx_whisper
 import numpy as np
 
-from ..types import BiasHints
+from ..types import BiasHints, TranscriptionError
 from .bias import format_openai_prompt
 
 logger = logging.getLogger(__name__)
@@ -51,8 +51,7 @@ class MLXWhisperBackend:
         initial_prompt: str | None = None,
     ) -> str | None:
         if not audio_path.exists():
-            logger.warning(f"Audio file not found: {audio_path}")
-            return None
+            raise TranscriptionError(f"Audio file not found: {audio_path}")
 
         kwargs: dict = {
             "path_or_hf_repo": self._repo,
@@ -73,5 +72,4 @@ class MLXWhisperBackend:
             text = result.get("text", "").strip()
             return text or None
         except Exception as e:
-            logger.error(f"MLX-Whisper transcription failed for {audio_path.name}: {e}")
-            return None
+            raise TranscriptionError(f"mlx-whisper failed: {e}") from e

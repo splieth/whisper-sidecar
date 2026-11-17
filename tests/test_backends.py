@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from whisper_sidecar.backends import build_inner_backend
-from whisper_sidecar.types import BiasHints
+from whisper_sidecar.types import BiasHints, TranscriptionError
 
 # ── Dispatcher ────────────────────────────────────────────────────────────────
 
@@ -123,7 +123,7 @@ class TestMLXWhisperBackend:
         # then
         assert backend._repo == "my-org/my-finetune"
 
-    def test_missing_audio_returns_none_without_calling_whisper(
+    def test_missing_audio_raises_without_calling_whisper(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # given
@@ -139,12 +139,29 @@ class TestMLXWhisperBackend:
         monkeypatch.setattr(mlx_mod.mlx_whisper, "transcribe", fake_transcribe)
         backend = MLXWhisperBackend(model="large-v3")
 
-        # when
-        result = backend.transcribe(tmp_path / "nope.opus", BiasHints())
-
-        # then
-        assert result is None
+        # when / then
+        with pytest.raises(TranscriptionError, match="not found"):
+            backend.transcribe(tmp_path / "nope.opus", BiasHints())
         assert called["n"] == 0
+
+    def test_whisper_failure_raises_transcription_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # given
+        import whisper_sidecar.backends.mlx_whisper_backend as mlx_mod
+        from whisper_sidecar.backends.mlx_whisper_backend import MLXWhisperBackend
+
+        def failing_transcribe(*args: Any, **kwargs: Any) -> dict:
+            raise ValueError("model exploded")
+
+        monkeypatch.setattr(mlx_mod.mlx_whisper, "transcribe", failing_transcribe)
+        backend = MLXWhisperBackend(model="large-v3")
+        audio = tmp_path / "voice.opus"
+        audio.write_bytes(b"x")
+
+        # when / then — a failure must not look like silent audio
+        with pytest.raises(TranscriptionError, match="model exploded"):
+            backend.transcribe(audio, BiasHints())
 
     def test_bias_and_initial_prompt_are_concatenated(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -227,17 +244,30 @@ class TestFasterWhisperBackend:
         backend = FasterWhisperBackend(**kwargs)
         return backend, captured
 
-    def test_missing_audio_returns_none(
+    def test_missing_audio_raises(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        # given
+        backend, _ = self._make(monkeypatch)
+
+        # when / then
+        with pytest.raises(TranscriptionError, match="not found"):
+            backend.transcribe(tmp_path / "nope.opus", BiasHints())
+
+    def test_model_failure_raises_transcription_error(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # given
         backend, _ = self._make(monkeypatch)
 
-        # when
-        result = backend.transcribe(tmp_path / "nope.opus", BiasHints())
+        def failing_transcribe(audio: str, **kw: Any):  # noqa: ARG001
+            raise ValueError("model exploded")
 
-        # then
-        assert result is None
+        backend.model.transcribe = failing_transcribe
+        audio = tmp_path / "voice.opus"
+        audio.write_bytes(b"x")
+
+        # when / then — a failure must not look like silent audio
+        with pytest.raises(TranscriptionError, match="model exploded"):
+            backend.transcribe(audio, BiasHints())
 
     def test_hotwords_included_when_bias_non_empty(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -337,17 +367,15 @@ class TestOpenAIWhisperBackend:
         monkeypatch.setitem(sys.modules, "openai", fake_openai)
         return captured
 
-    def test_missing_audio_returns_none(self, tmp_path: Path) -> None:
+    def test_missing_audio_raises(self, tmp_path: Path) -> None:
         # given
         from whisper_sidecar.backends.openai_whisper import OpenAIWhisperBackend
 
         backend = OpenAIWhisperBackend(api_key="k", model="whisper-1")
 
-        # when
-        result = backend.transcribe(tmp_path / "nope.opus", BiasHints())
-
-        # then
-        assert result is None
+        # when / then
+        with pytest.raises(TranscriptionError, match="not found"):
+            backend.transcribe(tmp_path / "nope.opus", BiasHints())
 
     def test_bias_and_initial_prompt_concatenated_into_single_prompt_field(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -398,3 +426,34 @@ class TestOpenAIWhisperBackend:
 
         # then — happy path uses the raw file handle, not the (name, fh, mime) triple.
         assert not isinstance(captured["file"], tuple)
+
+    def test_api_failure_raises_transcription_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # given
+        import sys
+        import types
+
+        import whisper_sidecar.backends.openai_whisper as oai_mod
+        from whisper_sidecar.backends.openai_whisper import OpenAIWhisperBackend
+
+        class _FailingClient:
+            def __init__(self, *args: Any, **kw: Any) -> None:
+                raise ValueError("invalid api key")
+
+        fake_openai = types.ModuleType("openai")
+        fake_openai.OpenAI = _FailingClient  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "openai", fake_openai)
+        wav = tmp_path / "converted.wav"
+        wav.write_bytes(b"WAV")
+        monkeypatch.setattr(oai_mod, "to_wav", lambda _: wav)
+
+        backend = OpenAIWhisperBackend(api_key="k", model="whisper-1")
+        audio = tmp_path / "voice.opus"
+        audio.write_bytes(b"x")
+
+        # when / then — a failure must not look like silent audio
+        with pytest.raises(TranscriptionError, match="invalid api key"):
+            backend.transcribe(audio, BiasHints())
+        # and the converted file is cleaned up all the same
+        assert not wav.exists()

@@ -3,7 +3,7 @@
 import logging
 from pathlib import Path
 
-from ..types import BiasHints
+from ..types import BiasHints, TranscriptionError
 from .bias import format_openai_prompt
 from .ffmpeg import to_wav
 
@@ -28,8 +28,7 @@ class OpenAIWhisperBackend:
         initial_prompt: str | None = None,
     ) -> str | None:
         if not audio_path.exists():
-            logger.warning(f"Audio file not found for transcription: {audio_path}")
-            return None
+            raise TranscriptionError(f"Audio file not found: {audio_path}")
 
         wav_path = to_wav(audio_path)
         upload_path = wav_path if wav_path else audio_path
@@ -54,8 +53,7 @@ class OpenAIWhisperBackend:
             text = result.text.strip()
             return text or None
         except Exception as e:
-            logger.error(f"Whisper transcription failed for {audio_path.name}: {e}")
-            return None
+            raise TranscriptionError(f"OpenAI transcription failed: {e}") from e
         finally:
             if wav_path:
                 wav_path.unlink(missing_ok=True)

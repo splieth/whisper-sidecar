@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from whisper_sidecar import routes as routes_module
 from whisper_sidecar import state
 from whisper_sidecar.app import app
+from whisper_sidecar.types import TranscriptionError
 
 
 @pytest.fixture
@@ -271,6 +272,52 @@ class TestTranscribe:
         assert body["text"] is None
         # Counter still increments — a "no transcription" outcome is still a request.
         assert state.request_count == 1
+
+    def test_backend_failure_returns_502_not_null_text(
+        self, client: TestClient, wire_backend
+    ) -> None:
+        # given — a backend whose transcription attempt fails
+        class _FailingBackend:
+            name = "failing-backend"
+            model_id = "fake-v1"
+
+            def transcribe(self, audio_path: Path, bias, initial_prompt=None) -> str | None:  # noqa: ARG002
+                raise TranscriptionError("model exploded")
+
+        wire_backend(_FailingBackend())
+
+        # when
+        response = self._post(client)
+
+        # then — the client can tell a failure from silent audio
+        assert response.status_code == 502
+        assert response.json() == {"detail": "model exploded"}
+        assert state.request_count == 0
+
+    def test_long_backend_error_keeps_its_start_and_end(
+        self, client: TestClient, wire_backend
+    ) -> None:
+        # given — an error that drags a whole ffmpeg log along
+        message = "mlx-whisper failed: " + "banner " * 500 + "Invalid data found in input"
+
+        class _FailingBackend:
+            name = "failing-backend"
+            model_id = "fake-v1"
+
+            def transcribe(self, audio_path: Path, bias, initial_prompt=None) -> str | None:  # noqa: ARG002
+                raise TranscriptionError(message)
+
+        wire_backend(_FailingBackend())
+
+        # when
+        response = self._post(client)
+
+        # then
+        detail = response.json()["detail"]
+        assert response.status_code == 502
+        assert len(detail) < 620
+        assert detail.startswith("mlx-whisper failed: banner")
+        assert detail.endswith("Invalid data found in input")
 
 
 # ── VAD pre-pass integration ─────────────────────────────────────────────────
