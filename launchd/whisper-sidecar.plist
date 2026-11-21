@@ -42,7 +42,9 @@
     <key>StandardErrorPath</key>
     <string>__LOG_DIR__/__LOG_NAME__.err.log</string>
 
+    <!-- Not "Background": launchd throttles CPU and I/O for that class,
+         and someone is usually waiting for the transcript. -->
     <key>ProcessType</key>
-    <string>Background</string>
+    <string>__PROCESS_TYPE__</string>
 </dict>
 </plist>

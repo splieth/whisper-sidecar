@@ -7,6 +7,9 @@ LABEL    ?= com.whisper-sidecar
 LOG_DIR  ?= $(HOME)/Library/Logs/whisper-sidecar
 LOG_NAME ?= whisper-sidecar
 CONFIG   ?= $(CURDIR)/config.yaml
+# launchd scheduling class: Interactive (no throttling, like an app),
+# Standard, Adaptive or Background (CPU and I/O throttled).
+PROCESS_TYPE ?= Interactive
 
 LAUNCH_AGENTS_DIR := $(HOME)/Library/LaunchAgents
 PLIST_SOURCE      := launchd/whisper-sidecar.plist
@@ -31,6 +34,7 @@ help:
 	@echo "  LOG_DIR=$(LOG_DIR)"
 	@echo "  LOG_NAME=$(LOG_NAME)"
 	@echo "  CONFIG=$(CONFIG)"
+	@echo "  PROCESS_TYPE=$(PROCESS_TYPE)"
 
 install:
 	uv sync
@@ -72,6 +76,7 @@ service-install:
 		-e "s|__CONFIG__|$(abspath $(CONFIG))|g" \
 		-e "s|__LOG_DIR__|$(abspath $(LOG_DIR))|g" \
 		-e "s|__LOG_NAME__|$(LOG_NAME)|g" \
+		-e "s|__PROCESS_TYPE__|$(PROCESS_TYPE)|g" \
 		"$(PLIST_SOURCE)" > "$(PLIST_TARGET)"
 	@launchctl bootout gui/$$(id -u)/$(LABEL) 2>/dev/null || true
 	@launchctl bootstrap gui/$$(id -u) "$(PLIST_TARGET)"
