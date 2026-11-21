@@ -106,9 +106,13 @@ that can reach the port.
     make service-uninstall
 
 This installs a user job that starts at login and is kept alive. You can
-set `LABEL`, `LOG_DIR`, `LOG_NAME` and `CONFIG` on the command line;
-`make help` shows the current values. If you change `LABEL`, pass it to
-`service-status` and `service-uninstall` too.
+set `LABEL`, `LOG_DIR`, `LOG_NAME`, `CONFIG` and `PROCESS_TYPE` on the
+command line; `make help` shows the current values. If you change
+`LABEL`, pass it to `service-status` and `service-uninstall` too.
+
+`PROCESS_TYPE` defaults to `Interactive`, so macOS does not throttle the
+sidecar while someone waits for a transcript. Set it to `Background` if
+the sidecar should yield to whatever else the machine is doing.
 
 ### Serving another application
 
