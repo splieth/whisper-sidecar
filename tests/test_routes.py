@@ -202,6 +202,29 @@ class TestTranscribe:
         assert response.status_code == 400
         assert "bias" in response.json()["detail"].lower()
 
+    @pytest.mark.parametrize(
+        "bias",
+        [
+            '["Anna"]',  # not an object
+            '{"names": "Anna"}',  # a string would be split into letters
+            '{"names": [1, 2]}',
+            "null",
+        ],
+    )
+    def test_bias_of_the_wrong_shape_returns_400(
+        self, client: TestClient, fake_backend, wire_backend, bias: str
+    ) -> None:
+        # given
+        wire_backend(fake_backend)
+
+        # when
+        response = self._post(client, bias=bias)
+
+        # then
+        assert response.status_code == 400
+        assert response.json()["detail"].startswith("Invalid bias")
+        assert fake_backend.calls == []
+
     def test_bias_form_field_overrides_config_bias(
         self, client: TestClient, fake_backend, wire_backend
     ) -> None:

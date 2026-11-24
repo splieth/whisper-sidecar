@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import tempfile
 import time
 from pathlib import Path
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from pydantic import ValidationError
 
 from . import state
 from .config import load_config
@@ -161,7 +161,7 @@ async def info() -> InfoResponse:
     responses={
         400: {
             "model": ErrorResponse,
-            "description": "Empty upload or malformed ``bias`` JSON.",
+            "description": "Empty upload or malformed ``bias``.",
         },
         502: {
             "model": ErrorResponse,
@@ -209,13 +209,14 @@ async def transcribe(
     bias_hints: BiasHints | None = None
     if bias:
         try:
-            data = json.loads(bias)
-        except json.JSONDecodeError as e:
-            raise HTTPException(status_code=400, detail=f"Invalid bias JSON: {e}")
-        bias_hints = BiasHints(
-            names=tuple(data.get("names", []) or ()),
-            words=tuple(data.get("words", []) or ()),
-        )
+            parsed = BiasConfig.model_validate_json(bias)
+        except ValidationError as e:
+            problems = "; ".join(
+                f"{'.'.join(str(part) for part in error['loc']) or 'bias'}: {error['msg']}"
+                for error in e.errors()
+            )
+            raise HTTPException(status_code=400, detail=f"Invalid bias: {problems}") from e
+        bias_hints = BiasHints(names=tuple(parsed.names), words=tuple(parsed.words))
 
     # Ensure backend is loaded (serialize first-load too). If the user
     # has disabled transcription in config, surface 503 — the sidecar
