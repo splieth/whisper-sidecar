@@ -18,7 +18,7 @@ class TestToWav:
         # given
         captured: dict[str, list[str]] = {}
 
-        def fake_run(cmd, *, check, capture_output):  # noqa: ARG001
+        def fake_run(cmd, *, check, capture_output, timeout):  # noqa: ARG001
             captured["cmd"] = list(cmd)
 
             class _Result:
@@ -49,9 +49,8 @@ class TestToWav:
         created: list[Path] = []
         real_run = ffmpeg.subprocess.run
 
-        def fake_run(cmd, *, check, capture_output):  # noqa: ARG001
-            # Capture the WAV tempfile path that to_wav() created before
-            # the subprocess call, so we can assert it was unlinked.
+        def fake_run(cmd, *, check, capture_output, timeout):  # noqa: ARG001
+            # The tempfile to_wav() created, to assert it was unlinked.
             created.append(Path(cmd[-1]))
             raise FileNotFoundError("ffmpeg")
 
@@ -74,7 +73,7 @@ class TestToWav:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # given
-        def fake_run(cmd, *, check, capture_output):  # noqa: ARG001
+        def fake_run(cmd, *, check, capture_output, timeout):  # noqa: ARG001
             raise subprocess.CalledProcessError(
                 returncode=1, cmd=cmd, output=b"", stderr=b"bad audio"
             )
@@ -92,10 +91,8 @@ class TestToWav:
     def test_input_missing_still_calls_ffmpeg(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # given — to_wav doesn't pre-check the input; that's ffmpeg's job.
-        # We assert behaviour under the contract: missing input → ffmpeg
-        # raises → helper returns None.
-        def fake_run(cmd, *, check, capture_output):  # noqa: ARG001
+        # given — a missing input is ffmpeg's to report
+        def fake_run(cmd, *, check, capture_output, timeout):  # noqa: ARG001
             raise subprocess.CalledProcessError(
                 returncode=1, cmd=cmd, output=b"", stderr=b"no such file"
             )
@@ -107,3 +104,45 @@ class TestToWav:
 
         # then
         assert result is None
+
+    def test_passes_a_timeout_to_ffmpeg(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # given
+        captured: dict[str, float] = {}
+
+        def fake_run(cmd, *, check, capture_output, timeout):  # noqa: ARG001
+            captured["timeout"] = timeout
+
+        monkeypatch.setattr(ffmpeg.subprocess, "run", fake_run)
+        audio = tmp_path / "voice.opus"
+        audio.write_bytes(b"x")
+
+        # when
+        result = to_wav(audio)
+
+        # then
+        assert captured["timeout"] == ffmpeg.FFMPEG_TIMEOUT_S
+        assert result is not None
+        result.unlink(missing_ok=True)
+
+    def test_timeout_returns_none_and_cleans_up_tempfile(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # given — an ffmpeg that hangs on the input
+        created: list[Path] = []
+
+        def fake_run(cmd, *, check, capture_output, timeout):  # noqa: ARG001
+            created.append(Path(cmd[-1]))
+            raise subprocess.TimeoutExpired(cmd=cmd, timeout=timeout)
+
+        monkeypatch.setattr(ffmpeg.subprocess, "run", fake_run)
+        audio = tmp_path / "voice.opus"
+        audio.write_bytes(b"x")
+
+        # when
+        result = to_wav(audio)
+
+        # then
+        assert result is None
+        assert created and not created[0].exists()

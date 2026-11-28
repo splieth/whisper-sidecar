@@ -6,6 +6,7 @@ Silero is faked; ffmpeg runs for real against a small synthetic WAV.
 from __future__ import annotations
 
 import struct
+import subprocess
 import wave
 from pathlib import Path
 from typing import Any
@@ -140,3 +141,24 @@ class TestTrimSilence:
         # when / then
         with pytest.raises(RuntimeError, match="ffmpeg"):
             preprocess.trim_silence(tmp_path / "nope.wav", VadConfig())
+
+    def test_ffmpeg_timeout_raises_runtime_error(
+        self, tmp_path: Path, stub_silero, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # given — an ffmpeg that hangs on the input
+        stub_silero([])
+        seen: dict[str, float] = {}
+
+        def hanging_run(cmd, **kwargs):
+            seen["timeout"] = kwargs["timeout"]
+            raise subprocess.TimeoutExpired(cmd=cmd, timeout=kwargs["timeout"])
+
+        monkeypatch.setattr(preprocess.subprocess, "run", hanging_run)
+        wav = tmp_path / "a.wav"
+        _make_wav(wav)
+
+        # when / then — the route layer treats RuntimeError as "VAD failed,
+        # use the raw audio", so a hang must surface as one.
+        with pytest.raises(RuntimeError, match="did not finish"):
+            preprocess.trim_silence(wav, VadConfig())
+        assert seen["timeout"] == preprocess.FFMPEG_TIMEOUT_S

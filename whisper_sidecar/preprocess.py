@@ -15,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .backends.ffmpeg import FFMPEG_TIMEOUT_S
 from .config import VadConfig
 
 logger = logging.getLogger(__name__)
@@ -57,10 +58,14 @@ def _decode_to_pcm(audio_path: Path) -> np.ndarray:
         "-",
     ]
     try:
-        proc = subprocess.run(cmd, check=True, capture_output=True)
+        proc = subprocess.run(cmd, check=True, capture_output=True, timeout=FFMPEG_TIMEOUT_S)
     except FileNotFoundError as exc:
         raise RuntimeError(
             "ffmpeg binary not found on PATH. The sidecar host must have ffmpeg installed."
+        ) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            f"ffmpeg did not finish decoding {audio_path} within {FFMPEG_TIMEOUT_S:.0f}s"
         ) from exc
     except subprocess.CalledProcessError as exc:
         stderr = exc.stderr.decode("utf-8", errors="replace") if exc.stderr else ""
