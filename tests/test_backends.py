@@ -457,3 +457,57 @@ class TestOpenAIWhisperBackend:
             backend.transcribe(audio, BiasHints())
         # and the converted file is cleaned up all the same
         assert not wav.exists()
+
+    def test_wav_above_api_limit_is_uploaded_as_opus(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # given — a WAV past the size the API accepts
+        import whisper_sidecar.backends.openai_whisper as oai_mod
+        from whisper_sidecar.backends.openai_whisper import OpenAIWhisperBackend
+
+        captured = self._patch_openai(monkeypatch)
+        monkeypatch.setattr(oai_mod, "MAX_UPLOAD_BYTES", 10)
+        wav = tmp_path / "converted.wav"
+        wav.write_bytes(b"W" * 11)
+        ogg = tmp_path / "converted.ogg"
+        ogg.write_bytes(b"O" * 5)
+        monkeypatch.setattr(oai_mod, "to_wav", lambda _: wav)
+        monkeypatch.setattr(oai_mod, "to_ogg_opus", lambda _: ogg)
+
+        backend = OpenAIWhisperBackend(api_key="k", model="whisper-1")
+        audio = tmp_path / "voice.opus"
+        audio.write_bytes(b"x")
+
+        # when
+        result = backend.transcribe(audio, BiasHints())
+
+        # then
+        assert result == "hello"
+        assert captured["file"].name == str(ogg)
+        assert not wav.exists() and not ogg.exists()
+
+    def test_audio_too_large_even_as_opus_raises_without_calling_the_api(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # given
+        import whisper_sidecar.backends.openai_whisper as oai_mod
+        from whisper_sidecar.backends.openai_whisper import OpenAIWhisperBackend
+
+        captured = self._patch_openai(monkeypatch)
+        monkeypatch.setattr(oai_mod, "MAX_UPLOAD_BYTES", 10)
+        wav = tmp_path / "converted.wav"
+        wav.write_bytes(b"W" * 50)
+        ogg = tmp_path / "converted.ogg"
+        ogg.write_bytes(b"O" * 11)
+        monkeypatch.setattr(oai_mod, "to_wav", lambda _: wav)
+        monkeypatch.setattr(oai_mod, "to_ogg_opus", lambda _: ogg)
+
+        backend = OpenAIWhisperBackend(api_key="k", model="whisper-1")
+        audio = tmp_path / "voice.opus"
+        audio.write_bytes(b"x")
+
+        # when / then
+        with pytest.raises(TranscriptionError, match="too large"):
+            backend.transcribe(audio, BiasHints())
+        assert captured == {}
+        assert not wav.exists() and not ogg.exists()

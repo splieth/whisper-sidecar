@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from whisper_sidecar.backends import ffmpeg
-from whisper_sidecar.backends.ffmpeg import to_wav
+from whisper_sidecar.backends.ffmpeg import to_ogg_opus, to_wav
 
 
 class TestToWav:
@@ -146,3 +146,31 @@ class TestToWav:
         # then
         assert result is None
         assert created and not created[0].exists()
+
+
+class TestToOggOpus:
+    def test_encodes_16khz_mono_opus_into_an_ogg_tempfile(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # given
+        captured: dict[str, list[str]] = {}
+
+        def fake_run(cmd, *, check, capture_output, timeout):  # noqa: ARG001
+            captured["cmd"] = list(cmd)
+
+        monkeypatch.setattr(ffmpeg.subprocess, "run", fake_run)
+        audio = tmp_path / "voice.m4a"
+        audio.write_bytes(b"x")
+
+        # when
+        result = to_ogg_opus(audio)
+
+        # then
+        assert result is not None
+        assert result.suffix == ".ogg"
+        cmd = captured["cmd"]
+        assert cmd[cmd.index("-c:a") + 1] == "libopus"
+        assert cmd[cmd.index("-ar") + 1] == "16000"
+        assert cmd[cmd.index("-ac") + 1] == "1"
+        assert cmd[-1] == str(result)
+        result.unlink(missing_ok=True)

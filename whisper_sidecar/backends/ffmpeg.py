@@ -1,4 +1,4 @@
-"""FFmpeg audio conversion helper."""
+"""FFmpeg audio conversion helpers."""
 
 import logging
 import subprocess
@@ -11,15 +11,14 @@ logger = logging.getLogger(__name__)
 FFMPEG_TIMEOUT_S = 120.0
 
 
-def to_wav(audio_path: Path) -> Path | None:
-    """
-    Convert an audio file to 16 kHz mono WAV via ffmpeg.
+def _convert(audio_path: Path, suffix: str, codec_args: list[str]) -> Path | None:
+    """Run ffmpeg into a new tempfile with ``suffix``.
 
-    Returns the temporary WAV path, or None if ffmpeg is unavailable, fails
-    or does not finish within ``FFMPEG_TIMEOUT_S``.
-    The caller is responsible for deleting the file.
+    Returns the tempfile path, or None if ffmpeg is unavailable, fails or
+    does not finish within ``FFMPEG_TIMEOUT_S``. The caller is
+    responsible for deleting the file.
     """
-    tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
+    tmp = tempfile.NamedTemporaryFile(suffix=suffix, delete=False)
     tmp_path = Path(tmp.name)
     tmp.close()
     try:
@@ -29,6 +28,7 @@ def to_wav(audio_path: Path) -> Path | None:
                 "-y",
                 "-i",
                 str(audio_path),
+                *codec_args,
                 "-ar",
                 "16000",  # 16 kHz -- Whisper's native rate
                 "-ac",
@@ -54,3 +54,13 @@ def to_wav(audio_path: Path) -> Path | None:
         logger.warning(f"ffmpeg conversion failed for {audio_path.name}: {e.stderr.decode()[:200]}")
         tmp_path.unlink(missing_ok=True)
         return None
+
+
+def to_wav(audio_path: Path) -> Path | None:
+    """Convert to 16 kHz mono WAV. See ``_convert`` for the return value."""
+    return _convert(audio_path, ".wav", [])
+
+
+def to_ogg_opus(audio_path: Path) -> Path | None:
+    """Convert to 16 kHz mono Opus in Ogg: about 11 MB per hour, against 115 MB as WAV."""
+    return _convert(audio_path, ".ogg", ["-c:a", "libopus", "-b:a", "24k"])
