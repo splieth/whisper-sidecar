@@ -14,6 +14,7 @@ from whisper_sidecar import state
 from whisper_sidecar.config import (
     BiasConfig,
     Config,
+    ServerConfig,
     TranscriptionConfig,
     VadConfig,
 )
@@ -67,6 +68,7 @@ def make_config():
         filter_hallucinations: bool = True,
         # Off by default, so route tests need no VAD mocks.
         vad_enabled: bool = False,
+        max_upload_mb: int = 100,
     ) -> Config:
         return Config(
             transcription=TranscriptionConfig(
@@ -75,6 +77,7 @@ def make_config():
                 filter_hallucinations=filter_hallucinations,
                 vad=VadConfig(enabled=vad_enabled),
             ),
+            transcription_server=ServerConfig(max_upload_mb=max_upload_mb),
         )
 
     return _factory

@@ -28,6 +28,10 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
+# Uploads are copied to the tempfile in pieces of this size, so memory
+# use does not grow with the size of the audio.
+_UPLOAD_CHUNK_BYTES = 1024 * 1024
+
 
 # ── Route-internal helpers ──────────────────────────────────────────────────
 
@@ -37,6 +41,11 @@ def _suffix_from_filename(name: str | None) -> str:
         return ".bin"
     suffix = Path(name).suffix.lower()
     return suffix or ".bin"
+
+
+def max_upload_mb() -> int:
+    """Request-body limit in MiB from the current config."""
+    return load_config().transcription_server.max_upload_mb
 
 
 def _transcribe_blocking(
@@ -126,8 +135,10 @@ async def info() -> InfoResponse:
         "**Form fields**\n\n"
         "- ``file`` *(required)* — the audio. Any container the inner backend "
         "  accepts (``opus`` / ``m4a`` / ``wav`` / ``mp3`` / ``webm`` / …). "
-        "  No hard size cap on the wire; inference time scales with audio "
-        "  length.\n"
+        "  The request body may be at most "
+        "  ``transcription_server.max_upload_mb`` MiB (default 100); a "
+        "  larger one is answered with ``413``. Inference time scales "
+        "  with audio length.\n"
         "- ``bias`` *(optional)* — JSON string overriding the bias hints "
         "  from ``config.yaml`` for **this request only**. Shape: "
         '  ``{"names": [...], "words": [...]}``. Useful when callers '
@@ -162,6 +173,10 @@ async def info() -> InfoResponse:
         400: {
             "model": ErrorResponse,
             "description": "Empty upload or malformed ``bias``.",
+        },
+        413: {
+            "model": ErrorResponse,
+            "description": ("Request body larger than ``transcription_server.max_upload_mb``."),
         },
         502: {
             "model": ErrorResponse,
@@ -202,8 +217,8 @@ async def transcribe(
         examples=["Hallo Anna, kommst du morgen mit nach Hamburg?"],
     ),
 ) -> TranscribeResponse:
-    payload = await file.read()
-    if not payload:
+    first_chunk = await file.read(_UPLOAD_CHUNK_BYTES)
+    if not first_chunk:
         raise HTTPException(status_code=400, detail="Empty upload")
 
     bias_hints: BiasHints | None = None
@@ -235,8 +250,11 @@ async def transcribe(
     vad_trimmed_ms: int | None = None
     try:
         with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-            tmp.write(payload)
             tmp_path = Path(tmp.name)
+            chunk = first_chunk
+            while chunk:
+                tmp.write(chunk)
+                chunk = await file.read(_UPLOAD_CHUNK_BYTES)
 
         # VAD pre-pass: trim silence/non-speech BEFORE Whisper. All-silence
         # short-circuits Whisper entirely. VAD failure is non-fatal — fall

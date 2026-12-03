@@ -86,6 +86,8 @@ class ServerConfig(BaseModel):
 
     bind_host: str = Field(default="127.0.0.1")
     bind_port: int = Field(default=7702)
+    # In MiB, counted over the whole multipart body.
+    max_upload_mb: int = Field(default=100, gt=0)
 
 
 class Config(BaseModel):

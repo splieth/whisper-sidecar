@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -453,3 +455,132 @@ class TestTranscribeWithVad:
         # 0 is what the route reports when the VAD failed.
         assert body["vad_trimmed_ms"] == 0
         assert len(fake_backend.calls) == 1
+
+
+# ── /v1/transcribe: upload size ──────────────────────────────────────────────
+
+
+class _HashingBackend:
+    """Backend that records size and digest of its input; the tempfile is
+    gone by the time the response returns."""
+
+    name = "hashing-backend"
+    model_id = "fake-v1"
+    language = None
+
+    def __init__(self) -> None:
+        self.seen: list[tuple[int, str]] = []
+
+    def transcribe(self, audio_path: Path, bias, initial_prompt=None) -> str | None:  # noqa: ARG002
+        data = audio_path.read_bytes()
+        self.seen.append((len(data), hashlib.sha256(data).hexdigest()))
+        return "ok"
+
+
+def _multipart_stream(payload: bytes, boundary: str, piece: int = 64 * 1024) -> Iterator[bytes]:
+    """A multipart body as a generator, so the client sends it chunked
+    (no ``Content-Length``) — the way a streaming uploader would."""
+    yield (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="file"; filename="voice.opus"\r\n'
+        "Content-Type: application/octet-stream\r\n\r\n"
+    ).encode()
+    for start in range(0, len(payload), piece):
+        yield payload[start : start + piece]
+    yield f"\r\n--{boundary}--\r\n".encode()
+
+
+_LIMIT_1_MB_DETAIL = "Upload exceeds the 1 MiB limit (transcription_server.max_upload_mb)"
+
+
+class TestTranscribeUploadSize:
+    def test_upload_larger_than_one_chunk_reaches_backend_intact(
+        self, client: TestClient, wire_backend
+    ) -> None:
+        # given — 2.5 chunks, so the copy loop runs more than once and
+        # ends on a partial chunk
+        backend = _HashingBackend()
+        wire_backend(backend)
+        size = int(routes_module._UPLOAD_CHUNK_BYTES * 2.5)
+        payload = bytes(range(256)) * (size // 256)
+
+        # when
+        response = client.post(
+            "/v1/transcribe",
+            files={"file": ("voice.opus", payload, "application/octet-stream")},
+        )
+
+        # then
+        assert response.status_code == 200
+        assert backend.seen == [(len(payload), hashlib.sha256(payload).hexdigest())]
+
+    def test_upload_above_limit_returns_413_without_calling_backend(
+        self, client: TestClient, fake_backend, wire_backend
+    ) -> None:
+        # given
+        wire_backend(fake_backend, max_upload_mb=1)
+        payload = b"\x00" * (1024 * 1024 + 1)
+
+        # when
+        response = client.post(
+            "/v1/transcribe",
+            files={"file": ("voice.opus", payload, "application/octet-stream")},
+        )
+
+        # then
+        assert response.status_code == 413
+        assert response.json() == {"detail": _LIMIT_1_MB_DETAIL}
+        assert fake_backend.calls == []
+        assert state.request_count == 0
+
+    def test_chunked_upload_above_limit_returns_413(
+        self, client: TestClient, fake_backend, wire_backend
+    ) -> None:
+        # given — no Content-Length to check up front; the limit has to
+        # trip while the body is streaming in
+        wire_backend(fake_backend, max_upload_mb=1)
+        boundary = "test-boundary"
+        body = _multipart_stream(b"\x00" * (2 * 1024 * 1024), boundary)
+
+        # when
+        response = client.post(
+            "/v1/transcribe",
+            content=body,
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        )
+
+        # then
+        assert "content-length" not in response.request.headers
+        assert response.status_code == 413
+        assert response.json() == {"detail": _LIMIT_1_MB_DETAIL}
+        assert state.request_count == 0
+        assert fake_backend.calls == []
+
+    def test_chunked_upload_below_limit_is_transcribed(
+        self, client: TestClient, wire_backend
+    ) -> None:
+        # given
+        backend = _HashingBackend()
+        wire_backend(backend, max_upload_mb=1)
+        payload = b"\x07" * (512 * 1024)
+        boundary = "test-boundary"
+
+        # when
+        response = client.post(
+            "/v1/transcribe",
+            content=_multipart_stream(payload, boundary),
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        )
+
+        # then
+        assert response.status_code == 200
+        assert backend.seen == [(len(payload), hashlib.sha256(payload).hexdigest())]
+
+    def test_limit_does_not_apply_to_requests_without_a_body(self, client: TestClient) -> None:
+        # given — no config wired at all: a GET must not even look up the limit
+
+        # when
+        response = client.get("/healthz")
+
+        # then
+        assert response.status_code == 200

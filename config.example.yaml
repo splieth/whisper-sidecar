@@ -48,3 +48,6 @@ transcription:
 transcription_server:
   bind_host: 127.0.0.1
   bind_port: 7702
+  # Largest upload /v1/transcribe accepts, in MiB (request body including
+  # the multipart framing). Larger requests are answered with 413.
+  max_upload_mb: 100

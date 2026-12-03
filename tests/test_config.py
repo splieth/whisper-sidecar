@@ -5,8 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
-from whisper_sidecar.config import load_config
+from whisper_sidecar.config import Config, ServerConfig, load_config
 
 _MINIMAL_YAML = "transcription:\n  backend: disabled\n"
 
@@ -74,3 +75,24 @@ class TestLoadConfig:
 
         # then
         assert config.transcription.backend == "disabled"
+
+
+class TestServerConfig:
+    def test_upload_limit_defaults_to_100_mb(self) -> None:
+        assert ServerConfig().max_upload_mb == 100
+
+    @pytest.mark.parametrize("value", [0, -1])
+    def test_upload_limit_must_be_positive(self, value: int) -> None:
+        with pytest.raises(ValidationError):
+            ServerConfig(max_upload_mb=value)
+
+    def test_upload_limit_is_read_from_yaml(self, tmp_path: Path) -> None:
+        # given
+        cfg_file = tmp_path / "config.yaml"
+        cfg_file.write_text("transcription_server:\n  max_upload_mb: 25\n")
+
+        # when
+        config = Config.load(cfg_file)
+
+        # then
+        assert config.transcription_server.max_upload_mb == 25

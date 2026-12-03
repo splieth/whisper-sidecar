@@ -16,6 +16,7 @@ mishear.
 ```mermaid
 flowchart TD
     client(["Client"])
+    limit["Check upload size"]
     vad["Silero VAD: cut out silence"]
     subgraph queue["One request at a time"]
         backend{"Configured backend"}
@@ -25,7 +26,8 @@ flowchart TD
     end
     filter["Hallucination filter"]
     response(["JSON response"])
-    client --> |"POST /v1/transcribe"| vad
+    client --> |"POST /v1/transcribe"| limit
+    limit --> vad
     vad --> backend
     backend --> fw
     backend --> mlx
@@ -95,9 +97,12 @@ the application it serves.
 
 `WHISPER_SIDECAR_LOG_LEVEL` sets the log level (default `INFO`).
 
-There is no authentication and no upload size limit. The sidecar binds
-to `127.0.0.1` by default. Leave it there unless you trust everything
-that can reach the port.
+Uploads are capped at 100 MiB (`transcription_server.max_upload_mb`).
+The VAD decodes the whole clip into memory, about 230 MB per hour of
+audio, so a small file with a lot of audio in it can still be expensive.
+
+There is no authentication. The sidecar binds to `127.0.0.1` by default.
+Leave it there unless you trust everything that can reach the port.
 
 ## Running as a launchd service (macOS)
 

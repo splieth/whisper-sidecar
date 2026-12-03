@@ -6,12 +6,58 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from starlette.datastructures import Headers
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import state
-from .routes import router
+from . import routes, state
 
 logger = logging.getLogger(__name__)
+
+
+class UploadLimitMiddleware:
+    """Refuse request bodies above ``transcription_server.max_upload_mb``.
+
+    The check runs before the multipart body is parsed: a request that
+    announces too large a ``Content-Length`` is answered with 413 without
+    reading it, and a chunked upload is cut off once it crosses the
+    limit. The limit is looked up per request, like the rest of the
+    config, so a change takes effect without a restart.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["method"] not in ("POST", "PUT", "PATCH"):
+            await self.app(scope, receive, send)
+            return
+
+        limit_mb = routes.max_upload_mb()
+        limit = limit_mb * 1024 * 1024
+        detail = f"Upload exceeds the {limit_mb} MiB limit (transcription_server.max_upload_mb)"
+
+        declared = Headers(scope=scope).get("content-length", "")
+        if declared.isdigit() and int(declared) > limit:
+            response = JSONResponse({"detail": detail}, status_code=413)
+            await response(scope, receive, send)
+            return
+
+        received = 0
+
+        async def limited_receive() -> Message:
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > limit:
+                    # Raised into FastAPI's body parsing, which passes
+                    # HTTPExceptions through to the regular error handler.
+                    raise HTTPException(status_code=413, detail=detail)
+            return message
+
+        await self.app(scope, limited_receive, send)
 
 
 @asynccontextmanager
@@ -69,4 +115,5 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.include_router(router)
+app.add_middleware(UploadLimitMiddleware)
+app.include_router(routes.router)
