@@ -17,8 +17,8 @@ mishear.
 flowchart TD
     client(["Client"])
     limit["Check upload size"]
-    vad["Silero VAD: cut out silence"]
     subgraph queue["One request at a time"]
+        vad["Silero VAD: cut out silence"]
         backend{"Configured backend"}
         fw["faster-whisper"]
         mlx["mlx-whisper"]

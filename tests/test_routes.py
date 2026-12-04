@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -455,6 +459,45 @@ class TestTranscribeWithVad:
         # 0 is what the route reports when the VAD failed.
         assert body["vad_trimmed_ms"] == 0
         assert len(fake_backend.calls) == 1
+
+    async def test_vad_runs_for_one_request_at_a_time(
+        self, fake_backend, wire_backend, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # given — the Silero model is shared and keeps state between
+        # calls, so two requests must never be inside the VAD together
+        wire_backend(fake_backend, vad_enabled=True)
+        monkeypatch.setattr(state, "inference_semaphore", asyncio.Semaphore(1))
+        monkeypatch.setattr(state, "lock", asyncio.Lock())
+        guard = threading.Lock()
+        running = {"now": 0, "peak": 0}
+
+        def slow_vad(_path, _cfg):
+            with guard:
+                running["now"] += 1
+                running["peak"] = max(running["peak"], running["now"])
+            time.sleep(0.1)
+            with guard:
+                running["now"] -= 1
+            return None
+
+        monkeypatch.setattr(routes_module, "trim_silence", slow_vad)
+        transport = httpx.ASGITransport(app=app)
+
+        # when — three uploads at once
+        async with httpx.AsyncClient(transport=transport, base_url="http://sidecar") as http:
+            responses = await asyncio.gather(
+                *(
+                    http.post(
+                        "/v1/transcribe",
+                        files={"file": ("voice.opus", b"\x00\x01", "application/octet-stream")},
+                    )
+                    for _ in range(3)
+                )
+            )
+
+        # then
+        assert [r.status_code for r in responses] == [200, 200, 200]
+        assert running["peak"] == 1
 
 
 # ── /v1/transcribe: upload size ──────────────────────────────────────────────

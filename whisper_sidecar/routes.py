@@ -256,38 +256,43 @@ async def transcribe(
                 tmp.write(chunk)
                 chunk = await file.read(_UPLOAD_CHUNK_BYTES)
 
-        # VAD pre-pass: trim silence/non-speech BEFORE Whisper. All-silence
-        # short-circuits Whisper entirely. VAD failure is non-fatal — fall
-        # through and transcribe the raw audio with a warning.
-        inference_input = tmp_path
-        if config.transcription.vad.enabled:
-            try:
-                vad_result = await asyncio.to_thread(
-                    trim_silence, tmp_path, config.transcription.vad
-                )
-            except Exception as e:  # noqa: BLE001
-                logger.warning(
-                    "VAD pre-pass failed on %s (%s); falling through to raw audio",
-                    file.filename or "<upload>",
-                    e,
-                )
-                vad_result = (tmp_path, 0)
-            if vad_result is None:
-                state.request_count += 1
-                return TranscribeResponse(
-                    text=None,
-                    backend=state.backend_meta.name,
-                    model=state.backend_meta.model,
-                    duration_ms=0,
-                    filtered_reason="silence",
-                    vad_trimmed_ms=None,
-                )
-            candidate_path, vad_trimmed_ms = vad_result
-            if candidate_path is not tmp_path:
-                vad_path = candidate_path
-                inference_input = candidate_path
-
+        # One request at a time from here on. The VAD pre-pass is inside
+        # the semaphore as well: the Silero model keeps state between
+        # calls and is shared by all requests, and each pass holds the
+        # whole decoded clip in memory.
         async with state.inference_semaphore:
+            # VAD pre-pass: trim silence/non-speech BEFORE Whisper.
+            # All-silence short-circuits Whisper entirely. VAD failure is
+            # non-fatal — fall through and transcribe the raw audio with
+            # a warning.
+            inference_input = tmp_path
+            if config.transcription.vad.enabled:
+                try:
+                    vad_result = await asyncio.to_thread(
+                        trim_silence, tmp_path, config.transcription.vad
+                    )
+                except Exception as e:  # noqa: BLE001
+                    logger.warning(
+                        "VAD pre-pass failed on %s (%s); falling through to raw audio",
+                        file.filename or "<upload>",
+                        e,
+                    )
+                    vad_result = (tmp_path, 0)
+                if vad_result is None:
+                    state.request_count += 1
+                    return TranscribeResponse(
+                        text=None,
+                        backend=state.backend_meta.name,
+                        model=state.backend_meta.model,
+                        duration_ms=0,
+                        filtered_reason="silence",
+                        vad_trimmed_ms=None,
+                    )
+                candidate_path, vad_trimmed_ms = vad_result
+                if candidate_path is not tmp_path:
+                    vad_path = candidate_path
+                    inference_input = candidate_path
+
             started = time.time()
             try:
                 raw_text = await asyncio.to_thread(
