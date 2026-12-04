@@ -627,3 +627,122 @@ class TestTranscribeUploadSize:
 
         # then
         assert response.status_code == 200
+
+
+# ── API token ────────────────────────────────────────────────────────────────
+
+
+class TestApiToken:
+    def _post(self, client: TestClient, **headers: str):
+        return client.post(
+            "/v1/transcribe",
+            files={"file": ("voice.opus", b"\x00\x01", "application/octet-stream")},
+            headers=headers,
+        )
+
+    def test_without_a_configured_token_requests_pass(
+        self, client: TestClient, fake_backend, wire_backend, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # given
+        monkeypatch.delenv("WHISPER_SIDECAR_TOKEN", raising=False)
+        wire_backend(fake_backend)
+
+        # when
+        response = self._post(client)
+
+        # then
+        assert response.status_code == 200
+
+    def test_request_without_token_is_refused_before_the_backend_runs(
+        self, client: TestClient, fake_backend, wire_backend
+    ) -> None:
+        # given
+        wire_backend(fake_backend, api_token="s3cret")
+
+        # when
+        response = self._post(client)
+
+        # then
+        assert response.status_code == 401
+        assert response.json() == {"detail": "Missing or wrong API token"}
+        assert response.headers["www-authenticate"] == "Bearer"
+        assert fake_backend.calls == []
+        assert state.request_count == 0
+
+    @pytest.mark.parametrize(
+        "authorization",
+        ["Bearer wrong", "Bearer s3cret-and-more", "Bearer", "Basic s3cret", "s3cret"],
+    )
+    def test_wrong_token_is_refused(
+        self, client: TestClient, fake_backend, wire_backend, authorization: str
+    ) -> None:
+        # given
+        wire_backend(fake_backend, api_token="s3cret")
+
+        # when
+        response = self._post(client, Authorization=authorization)
+
+        # then
+        assert response.status_code == 401
+        assert fake_backend.calls == []
+
+    def test_right_token_is_accepted(self, client: TestClient, fake_backend, wire_backend) -> None:
+        # given
+        wire_backend(fake_backend, api_token="s3cret")
+
+        # when
+        response = self._post(client, Authorization="Bearer s3cret")
+
+        # then
+        assert response.status_code == 200
+        assert response.json()["text"] == "transcribed text"
+
+    def test_info_needs_the_token_too(self, client: TestClient, fake_backend, wire_backend) -> None:
+        # given — /v1/info lists the bias names from the config
+        wire_backend(fake_backend, api_token="s3cret", bias_names=("Anna",))
+
+        # when
+        refused = client.get("/v1/info")
+        accepted = client.get("/v1/info", headers={"Authorization": "bearer s3cret"})
+
+        # then
+        assert refused.status_code == 401
+        assert "Anna" not in refused.text
+        assert accepted.status_code == 200
+
+    @pytest.mark.parametrize("path", ["/healthz", "/docs", "/openapi.json"])
+    def test_health_probe_and_docs_stay_open(
+        self, client: TestClient, fake_backend, wire_backend, path: str
+    ) -> None:
+        # given
+        wire_backend(fake_backend, api_token="s3cret")
+
+        # when
+        response = client.get(path)
+
+        # then
+        assert response.status_code == 200
+
+    def test_token_from_environment_applies_when_config_has_none(
+        self, client: TestClient, fake_backend, wire_backend, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # given
+        monkeypatch.setenv("WHISPER_SIDECAR_TOKEN", "from-env")
+        wire_backend(fake_backend)
+
+        # when
+        refused = self._post(client)
+        accepted = self._post(client, Authorization="Bearer from-env")
+
+        # then
+        assert refused.status_code == 401
+        assert accepted.status_code == 200
+
+    def test_openapi_schema_declares_the_token(self, client: TestClient) -> None:
+        # given / when
+        schema = client.get("/openapi.json").json()
+
+        # then — /docs offers a field for it
+        assert schema["paths"]["/v1/transcribe"]["post"]["security"] == [{"HTTPBearer": []}]
+        assert schema["paths"]["/v1/info"]["get"]["security"] == [{"HTTPBearer": []}]
+        assert "security" not in schema["paths"]["/healthz"]["get"]

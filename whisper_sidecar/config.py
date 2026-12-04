@@ -31,6 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field
 logger = logging.getLogger(__name__)
 
 CONFIG_ENV_VAR = "WHISPER_SIDECAR_CONFIG"
+TOKEN_ENV_VAR = "WHISPER_SIDECAR_TOKEN"
 
 
 class BiasConfig(BaseModel):
@@ -88,6 +89,13 @@ class ServerConfig(BaseModel):
     bind_port: int = Field(default=7702)
     # In MiB, counted over the whole multipart body.
     max_upload_mb: int = Field(default=100, gt=0)
+    # Sent by clients as ``Authorization: Bearer <token>``. Empty: taken
+    # from WHISPER_SIDECAR_TOKEN; if that is empty too, no token is required.
+    api_token: str = Field(default="")
+
+    def effective_api_token(self) -> str:
+        """The token requests must carry, or ``""`` when none is required."""
+        return self.api_token or os.getenv(TOKEN_ENV_VAR, "")
 
 
 class Config(BaseModel):

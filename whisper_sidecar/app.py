@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -14,6 +15,41 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from . import routes, state
 
 logger = logging.getLogger(__name__)
+
+
+class AuthMiddleware:
+    """Require the configured API token on the ``/v1`` endpoints.
+
+    Clients send it as ``Authorization: Bearer <token>``. With no token
+    configured, every request passes. ``/healthz`` and the API docs stay
+    open either way. The check runs before the request body is read, so
+    an upload without the token is refused without being received.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not scope["path"].startswith("/v1/"):
+            await self.app(scope, receive, send)
+            return
+
+        expected = routes.api_token()
+        if expected:
+            scheme, _, presented = Headers(scope=scope).get("authorization", "").partition(" ")
+            authorised = scheme.lower() == "bearer" and hmac.compare_digest(
+                presented.strip().encode(), expected.encode()
+            )
+            if not authorised:
+                response = JSONResponse(
+                    {"detail": "Missing or wrong API token"},
+                    status_code=401,
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+                await response(scope, receive, send)
+                return
+
+        await self.app(scope, receive, send)
 
 
 class UploadLimitMiddleware:
@@ -96,7 +132,10 @@ app = FastAPI(
     description=(
         "HTTP sidecar that owns all Whisper inference on a machine. "
         "Every client that needs speech-to-text calls this service, so "
-        "the Whisper model is loaded exactly once per machine."
+        "the Whisper model is loaded exactly once per machine.\n\n"
+        "If ``transcription_server.api_token`` is set, the ``/v1`` endpoints "
+        "require it as ``Authorization: Bearer <token>``. ``/healthz`` is "
+        "always open."
     ),
     version="0.1.0",
     openapi_tags=[
@@ -116,4 +155,6 @@ app = FastAPI(
 )
 
 app.add_middleware(UploadLimitMiddleware)
+# Added last, so it runs first: no token, no look at the upload.
+app.add_middleware(AuthMiddleware)
 app.include_router(routes.router)

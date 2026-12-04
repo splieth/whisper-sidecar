@@ -51,3 +51,8 @@ transcription_server:
   # Largest upload /v1/transcribe accepts, in MiB (request body including
   # the multipart framing). Larger requests are answered with 413.
   max_upload_mb: 100
+  # Shared secret for /v1/transcribe and /v1/info. Clients send it as
+  # "Authorization: Bearer <token>". Empty means no authentication
+  # (or set WHISPER_SIDECAR_TOKEN instead of writing it here).
+  # Generate one with: openssl rand -hex 32
+  api_token: ""

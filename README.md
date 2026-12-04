@@ -16,6 +16,7 @@ mishear.
 ```mermaid
 flowchart TD
     client(["Client"])
+    token["Check API token"]
     limit["Check upload size"]
     subgraph queue["One request at a time"]
         vad["Silero VAD: cut out silence"]
@@ -26,7 +27,8 @@ flowchart TD
     end
     filter["Hallucination filter"]
     response(["JSON response"])
-    client --> |"POST /v1/transcribe"| limit
+    client --> |"POST /v1/transcribe"| token
+    token --> limit
     limit --> vad
     vad --> backend
     backend --> fw
@@ -101,8 +103,14 @@ Uploads are capped at 100 MiB (`transcription_server.max_upload_mb`).
 The VAD decodes the whole clip into memory, about 230 MB per hour of
 audio, so a small file with a lot of audio in it can still be expensive.
 
-There is no authentication. The sidecar binds to `127.0.0.1` by default.
-Leave it there unless you trust everything that can reach the port.
+Without `transcription_server.api_token` there is no authentication.
+With it, `/v1/transcribe` and `/v1/info` only answer requests that carry
+`Authorization: Bearer <token>`; `/healthz` stays open. The token can
+come from `WHISPER_SIDECAR_TOKEN` instead of the file.
+
+The sidecar binds to `127.0.0.1` by default. The token is sent in the
+clear, so leave it there and put TLS in front if other machines need to
+reach it.
 
 ## Running as a launchd service (macOS)
 

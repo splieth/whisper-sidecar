@@ -8,7 +8,8 @@ import tempfile
 import time
 from pathlib import Path
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.security import HTTPBearer
 from pydantic import ValidationError
 
 from . import state
@@ -28,8 +29,19 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# Uploads are copied to the tempfile in pieces of this size, so memory
-# use does not grow with the size of the audio.
+# The token is checked in ``app.AuthMiddleware``. This only puts it into
+# the OpenAPI schema, so ``/docs`` offers a field for it.
+_token_in_docs = Depends(
+    HTTPBearer(
+        auto_error=False,
+        description=(
+            "The shared secret from ``transcription_server.api_token``. Only "
+            "checked when one is configured; without it the endpoints are open."
+        ),
+    )
+)
+
+# Uploads are written to the tempfile in pieces of this size.
 _UPLOAD_CHUNK_BYTES = 1024 * 1024
 
 
@@ -41,6 +53,11 @@ def _suffix_from_filename(name: str | None) -> str:
         return ".bin"
     suffix = Path(name).suffix.lower()
     return suffix or ".bin"
+
+
+def api_token() -> str:
+    """Token the ``/v1`` endpoints require, from the current config."""
+    return load_config().transcription_server.effective_api_token()
 
 
 def max_upload_mb() -> int:
@@ -111,6 +128,8 @@ async def healthz() -> HealthResponse:
         "the cache automatically."
     ),
     tags=["transcription"],
+    dependencies=[_token_in_docs],
+    responses={401: {"model": ErrorResponse, "description": "Missing or wrong API token."}},
 )
 async def info() -> InfoResponse:
     config = load_config()
@@ -133,33 +152,20 @@ async def info() -> InfoResponse:
     description=(
         "Transcribe one audio file with the configured Whisper backend.\n\n"
         "**Form fields**\n\n"
-        "- ``file`` *(required)* — the audio. Any container the inner backend "
-        "  accepts (``opus`` / ``m4a`` / ``wav`` / ``mp3`` / ``webm`` / …). "
-        "  The request body may be at most "
-        "  ``transcription_server.max_upload_mb`` MiB (default 100); a "
-        "  larger one is answered with ``413``. Inference time scales "
-        "  with audio length.\n"
-        "- ``bias`` *(optional)* — JSON string overriding the bias hints "
-        "  from ``config.yaml`` for **this request only**. Shape: "
-        '  ``{"names": [...], "words": [...]}``. Useful when callers '
-        "  know about names that aren't in the global config (e.g. journal "
-        "  entries about new people).\n"
-        "- ``initial_prompt`` *(optional)* — short text snippet (≤ ~200 "
-        "  chars) passed as Whisper's ``initial_prompt`` to bias the "
-        "  recogniser toward its vocabulary/style. Useful for forwarding "
-        "  the preceding messages of a conversation as context, which "
-        "  helps proper nouns and topical jargon get transcribed "
-        "  consistently.\n\n"
-        "**Hallucination filter**: after inference, the sidecar runs the "
-        "output through a small filter that detects known Whisper failure "
-        "modes (German YouTube-subtitle artefacts, looping phrases). An "
-        "artefact inside a longer transcript is cut out. When nothing "
-        "worth keeping is left, ``text`` is ``null`` and "
-        "``filtered_reason`` names the rule. Callers should treat "
-        '``null`` text as "no transcription available" — same shape as '
-        "silent audio.\n\n"
-        "**Errors**: a transcription that fails is answered with ``502``, "
-        "never with ``null`` text.\n\n"
+        "- ``file`` *(required)* — the audio, in any format ffmpeg can "
+        "  decode. The request body may be at most "
+        "  ``transcription_server.max_upload_mb`` MiB (default 100).\n"
+        "- ``bias`` *(optional)* — JSON string that replaces the bias hints "
+        "  from the config for this request: "
+        '  ``{"names": [...], "words": [...]}``.\n'
+        "- ``initial_prompt`` *(optional)* — short text (about 200 "
+        "  characters) passed to Whisper as context, for example the "
+        "  preceding messages of a conversation.\n\n"
+        "**Result**: ``text`` is ``null`` when there is nothing usable, and "
+        "``filtered_reason`` says why: the VAD found no speech, or the "
+        "hallucination filter rejected the output. An artefact inside a "
+        "longer transcript is only cut out. A transcription that fails is "
+        "answered with ``502``, never with ``null`` text.\n\n"
         "**Example**\n\n"
         "```\n"
         "curl -X POST http://127.0.0.1:7702/v1/transcribe \\\n"
@@ -169,7 +175,9 @@ async def info() -> InfoResponse:
         "Requests are transcribed one at a time; concurrent uploads queue."
     ),
     tags=["transcription"],
+    dependencies=[_token_in_docs],
     responses={
+        401: {"model": ErrorResponse, "description": "Missing or wrong API token."},
         400: {
             "model": ErrorResponse,
             "description": "Empty upload or malformed ``bias``.",
@@ -256,15 +264,12 @@ async def transcribe(
                 tmp.write(chunk)
                 chunk = await file.read(_UPLOAD_CHUNK_BYTES)
 
-        # One request at a time from here on. The VAD pre-pass is inside
-        # the semaphore as well: the Silero model keeps state between
-        # calls and is shared by all requests, and each pass holds the
-        # whole decoded clip in memory.
+        # One request at a time from here on, VAD included: the Silero
+        # model is shared and keeps state between calls, and each pass
+        # holds the whole decoded clip in memory.
         async with state.inference_semaphore:
-            # VAD pre-pass: trim silence/non-speech BEFORE Whisper.
-            # All-silence short-circuits Whisper entirely. VAD failure is
-            # non-fatal — fall through and transcribe the raw audio with
-            # a warning.
+            # No speech at all skips Whisper. A VAD failure is not fatal:
+            # the raw audio is transcribed instead.
             inference_input = tmp_path
             if config.transcription.vad.enabled:
                 try:

@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from whisper_sidecar import config as config_module
 from whisper_sidecar import state
 from whisper_sidecar.config import (
     BiasConfig,
@@ -69,6 +70,7 @@ def make_config():
         # Off by default, so route tests need no VAD mocks.
         vad_enabled: bool = False,
         max_upload_mb: int = 100,
+        api_token: str = "",
     ) -> Config:
         return Config(
             transcription=TranscriptionConfig(
@@ -77,7 +79,7 @@ def make_config():
                 filter_hallucinations=filter_hallucinations,
                 vad=VadConfig(enabled=vad_enabled),
             ),
-            transcription_server=ServerConfig(max_upload_mb=max_upload_mb),
+            transcription_server=ServerConfig(max_upload_mb=max_upload_mb, api_token=api_token),
         )
 
     return _factory
@@ -104,13 +106,15 @@ def make_fake_backend():
 
 
 @pytest.fixture(autouse=True)
-def reset_state() -> None:
+def reset_state(monkeypatch: pytest.MonkeyPatch) -> None:
     """The sidecar uses module-level singletons for the backend, its meta,
     and the request counter. Without this autouse reset, tests would leak
     state into one another in collection order."""
     state.backend = None
     state.backend_meta = BackendMeta()
     state.request_count = 0
+    # A token in the developer's shell must not lock the tests out.
+    monkeypatch.delenv(config_module.TOKEN_ENV_VAR, raising=False)
 
 
 @pytest.fixture
