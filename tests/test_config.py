@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
-from whisper_sidecar.config import Config, ServerConfig, load_config
+from whisper_sidecar.config import Config, ServerConfig, TranscriptionConfig, load_config
 
 _MINIMAL_YAML = "transcription:\n  backend: disabled\n"
 
@@ -96,3 +97,98 @@ class TestServerConfig:
 
         # then
         assert config.transcription_server.max_upload_mb == 25
+
+
+class TestConfigValidation:
+    def test_unknown_backend_is_rejected(self) -> None:
+        # given / when / then — a typo must fail when the file is read,
+        # not when the first request arrives
+        with pytest.raises(ValidationError, match="backend"):
+            TranscriptionConfig(backend="faster_whisper")  # type: ignore[arg-type]
+
+    def test_file_without_a_mapping_is_rejected(self, tmp_path: Path) -> None:
+        # given
+        cfg_file = tmp_path / "config.yaml"
+        cfg_file.write_text("- just\n- a list\n")
+
+        # when / then
+        with pytest.raises(ValueError, match="mapping"):
+            Config.load(cfg_file)
+
+
+class TestConfigReload:
+    """``load_config()`` runs on every request."""
+
+    def _write(self, path: Path, port: int, mtime: int) -> None:
+        path.write_text(f"transcription_server:\n  bind_port: {port}\n")
+        # Set the timestamp by hand: two writes within one test can land
+        # on the same mtime.
+        os.utime(path, ns=(mtime, mtime))
+
+    def test_unchanged_file_is_parsed_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # given
+        cfg_file = tmp_path / "config.yaml"
+        self._write(cfg_file, 7001, mtime=1_000_000_000)
+        monkeypatch.setenv("WHISPER_SIDECAR_CONFIG", str(cfg_file))
+
+        # when
+        first = load_config()
+        second = load_config()
+
+        # then
+        assert second is first
+
+    def test_changed_file_is_read_again(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # given
+        cfg_file = tmp_path / "config.yaml"
+        self._write(cfg_file, 7001, mtime=1_000_000_000)
+        monkeypatch.setenv("WHISPER_SIDECAR_CONFIG", str(cfg_file))
+        assert load_config().transcription_server.bind_port == 7001
+
+        # when
+        self._write(cfg_file, 7002, mtime=2_000_000_000)
+
+        # then
+        assert load_config().transcription_server.bind_port == 7002
+
+    def test_broken_edit_keeps_the_last_good_config(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        # given — a running sidecar whose config file is saved half-written
+        cfg_file = tmp_path / "config.yaml"
+        self._write(cfg_file, 7001, mtime=1_000_000_000)
+        monkeypatch.setenv("WHISPER_SIDECAR_CONFIG", str(cfg_file))
+        good = load_config()
+        cfg_file.write_text("transcription_server: [unclosed\n")
+
+        # when
+        with caplog.at_level("WARNING"):
+            during_first = load_config()
+            during_second = load_config()
+
+        # then — still serving the old config, and saying so once
+        assert during_first is good and during_second is good
+        assert caplog.text.count("keeping the last good one") == 1
+
+        # and the repaired file is picked up again
+        self._write(cfg_file, 7003, mtime=3_000_000_000)
+        assert load_config().transcription_server.bind_port == 7003
+
+    def test_broken_file_at_startup_raises(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # given — nothing loaded yet, so there is nothing to fall back to
+        cfg_file = tmp_path / "config.yaml"
+        cfg_file.write_text("transcription:\n  backend: nope\n")
+        monkeypatch.setenv("WHISPER_SIDECAR_CONFIG", str(cfg_file))
+
+        # when / then
+        with pytest.raises(ValidationError, match="backend"):
+            load_config()

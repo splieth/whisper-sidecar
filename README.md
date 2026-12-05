@@ -97,6 +97,9 @@ It reads the `transcription:` and `transcription_server:` blocks and
 ignores every other top-level key. That lets it share the config file of
 the application it serves.
 
+Changes to the file apply from the next request on. Only a different
+backend or model needs a restart.
+
 `WHISPER_SIDECAR_LOG_LEVEL` sets the log level (default `INFO`).
 
 Uploads are capped at 100 MiB (`transcription_server.max_upload_mb`).

@@ -7,6 +7,7 @@ import os
 import sys
 
 import uvicorn
+import yaml
 
 from .config import load_config
 
@@ -20,6 +21,9 @@ def main() -> None:
         config = load_config()
     except FileNotFoundError as e:
         print(str(e), file=sys.stderr)
+        sys.exit(2)
+    except (ValueError, yaml.YAMLError) as e:
+        print(f"Invalid config: {e}", file=sys.stderr)
         sys.exit(2)
 
     server = config.transcription_server

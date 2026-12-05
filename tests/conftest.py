@@ -107,12 +107,13 @@ def make_fake_backend():
 
 @pytest.fixture(autouse=True)
 def reset_state(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The sidecar uses module-level singletons for the backend, its meta,
-    and the request counter. Without this autouse reset, tests would leak
-    state into one another in collection order."""
+    """Reset the module-level state the sidecar and its config loader keep."""
     state.backend = None
     state.backend_meta = BackendMeta()
     state.request_count = 0
+    config_module._cached = None
+    config_module._cached_version = None
+    config_module._logged_failure = None
     # A token in the developer's shell must not lock the tests out.
     monkeypatch.delenv(config_module.TOKEN_ENV_VAR, raising=False)
 

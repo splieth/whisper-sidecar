@@ -28,8 +28,9 @@ class TestBuildInnerBackend:
         assert result is None
 
     def test_unknown_backend_raises_value_error(self, make_config) -> None:
-        # given
-        config = make_config(backend="bogus")
+        # given — the config model rejects unknown names, so slip one past it
+        config = make_config()
+        config.transcription.backend = "bogus"
 
         # when / then
         with pytest.raises(ValueError, match="bogus"):

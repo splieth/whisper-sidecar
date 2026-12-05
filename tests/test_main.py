@@ -45,3 +45,18 @@ class TestMain:
         with pytest.raises(SystemExit) as excinfo:
             main_mod.main()
         assert excinfo.value.code == 2
+
+    def test_invalid_config_exits_with_code_2(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # given
+        def fake_load() -> None:
+            raise ValueError("transcription.backend: unknown value")
+
+        monkeypatch.setattr(main_mod, "load_config", fake_load)
+
+        # when / then — a one-line message, not a traceback
+        with pytest.raises(SystemExit) as excinfo:
+            main_mod.main()
+        assert excinfo.value.code == 2
+        assert capsys.readouterr().err == "Invalid config: transcription.backend: unknown value\n"

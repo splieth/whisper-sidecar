@@ -4,18 +4,9 @@ Only the ``transcription:`` and ``transcription_server:`` blocks are
 read. Every other key is ignored, so the file can be shared with the
 application the sidecar serves.
 
-- ``transcription:`` — which Whisper backend to run and how (model,
-  bias hints, VAD pre-pass, hallucination filter).
-- ``transcription_server:`` — the address to bind to.
-
-Every other key is ignored. That is deliberate: the file may be shared
-with an application that keeps its own settings next to these blocks
-(the sidecar started life inside such an application), so one
-config.yaml can stay the single source of truth for both.
-
-Path resolution honours ``WHISPER_SIDECAR_CONFIG`` (env), then walks up
-from the current working directory looking for a ``config.yaml`` so the
-sidecar can be launched from anywhere inside a checkout.
+``load_config()`` runs on every request. The parsed file is cached until
+it changes, and when it cannot be read mid-edit the last good config
+stays in use.
 """
 
 from __future__ import annotations
@@ -23,7 +14,7 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -70,9 +61,9 @@ class TranscriptionConfig(BaseModel):
     # Clients may keep their own settings in the same block.
     model_config = ConfigDict(extra="ignore")
 
-    backend: str = Field(
+    backend: Literal["openai", "faster-whisper", "mlx-whisper", "disabled"] = Field(
         default="faster-whisper",
-    )  # openai | faster-whisper | mlx-whisper | disabled
+    )
     bias: BiasConfig = Field(default_factory=BiasConfig)
     openai: OpenAIConfig = Field(default_factory=OpenAIConfig)
     faster_whisper: FasterWhisperConfig = Field(default_factory=FasterWhisperConfig)
@@ -109,7 +100,9 @@ class Config(BaseModel):
     @classmethod
     def load(cls, config_path: Path) -> Config:
         with open(config_path, encoding="utf-8") as f:
-            data: dict[str, Any] = yaml.safe_load(f) or {}
+            data: Any = yaml.safe_load(f) or {}
+        if not isinstance(data, dict):
+            raise ValueError(f"{config_path} must hold a mapping at the top level")
         return cls(**data)
 
 
@@ -127,12 +120,46 @@ def _candidate_paths() -> list[Path]:
     return paths
 
 
-def load_config() -> Config:
+# What load_config() last parsed, the file version it came from, and the
+# last reload failure that was logged (so each one is logged once).
+_cached: Config | None = None
+_cached_version: tuple[Path, int, int] | None = None
+_logged_failure: str | None = None
+
+
+def _read_config() -> Config:
+    """Parse the config file, or return the cached result if it is unchanged."""
+    global _cached, _cached_version, _logged_failure
     for path in _candidate_paths():
         if path.is_file():
-            logger.info("Loaded config from %s", path)
-            return Config.load(path)
+            stat = path.stat()
+            version = (path, stat.st_mtime_ns, stat.st_size)
+            if _cached is None or version != _cached_version:
+                _cached = Config.load(path)
+                _cached_version = version
+                _logged_failure = None
+                logger.info("Loaded config from %s", path)
+            return _cached
     raise FileNotFoundError(
         f"config.yaml not found. Set {CONFIG_ENV_VAR} or run from a "
         "directory containing config.yaml (see config.example.yaml)."
     )
+
+
+def load_config() -> Config:
+    """Return the current config.
+
+    Raises when there is no usable config file and none was loaded
+    before. After that, failures are logged and the last good config is
+    returned.
+    """
+    global _logged_failure
+    try:
+        return _read_config()
+    except (OSError, ValueError, yaml.YAMLError) as e:
+        if _cached is None:
+            raise
+        if str(e) != _logged_failure:
+            _logged_failure = str(e)
+            logger.warning("Config could not be reloaded, keeping the last good one: %s", e)
+        return _cached
