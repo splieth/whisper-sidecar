@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 
 class HealthResponse(BaseModel):
-    """Liveness + identity probe. Cheap; does NOT load the Whisper model."""
+    """Liveness probe."""
 
     status: Literal["ok"] = Field(
         "ok",
@@ -17,8 +17,8 @@ class HealthResponse(BaseModel):
     backend: str | None = Field(
         None,
         description=(
-            "Identifier of the loaded Whisper backend. ``null`` until the "
-            "first transcription request lazy-loads the model."
+            "Identifier of the loaded Whisper backend. ``null`` when the "
+            "backend is disabled or could not be loaded."
         ),
         examples=["faster-whisper"],
     )
@@ -59,8 +59,8 @@ class InfoResponse(BaseModel):
     backend: str | None = Field(
         None,
         description=(
-            "Name of the **currently-loaded** backend. ``null`` if no "
-            "transcription request has lazy-loaded the model yet."
+            "Name of the **currently-loaded** backend. ``null`` when the "
+            "backend is disabled or could not be loaded."
         ),
         examples=["faster-whisper"],
     )

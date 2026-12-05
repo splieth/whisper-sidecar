@@ -98,11 +98,9 @@ def _shorten(message: str, limit: int = 600) -> str:
     response_model=HealthResponse,
     summary="Liveness + identity probe",
     description=(
-        "Cheap probe for status dashboards and service monitors.\n\n"
-        "**Does NOT load the Whisper model.** Before the first transcription "
-        "request, ``backend`` and ``model`` are ``null``; after lazy-load, "
-        "they reflect the in-memory backend identity. Use this to confirm "
-        "the process is reachable; use ``/v1/info`` to see full state."
+        "Confirms the process is reachable. ``backend`` and ``model`` name "
+        "what is loaded; they are ``null`` when the backend is disabled or "
+        "could not be loaded."
     ),
     tags=["health"],
 )
@@ -119,13 +117,11 @@ async def healthz() -> HealthResponse:
     response_model=InfoResponse,
     summary="Sidecar identity, configuration, and uptime metrics",
     description=(
-        "Full snapshot of the sidecar's state — the loaded backend + model "
-        "(or ``null`` if not warmed up), the configured-but-not-yet-loaded "
-        "backend, the default bias hints from ``config.yaml``, process "
-        "uptime in seconds, and a successful-request counter.\n\n"
-        "Clients that cache transcriptions can key the cache on the "
-        "reported backend and model, so a change of either partitions "
-        "the cache automatically."
+        "The loaded backend and model (``null`` if none is loaded), the "
+        "backend named in the config, the default bias hints, uptime and "
+        "the number of successful requests.\n\n"
+        "Clients that cache transcriptions can key the cache on backend "
+        "and model."
     ),
     tags=["transcription"],
     dependencies=[_token_in_docs],
@@ -193,8 +189,9 @@ async def info() -> InfoResponse:
         503: {
             "model": ErrorResponse,
             "description": (
-                "Backend is set to ``disabled`` in ``config.yaml`` — the "
-                "sidecar is reachable but won't transcribe."
+                "Backend is set to ``disabled`` in ``config.yaml`` or could "
+                "not be loaded — the sidecar is reachable but won't "
+                "transcribe."
             ),
         },
     },
@@ -241,14 +238,15 @@ async def transcribe(
             raise HTTPException(status_code=400, detail=f"Invalid bias: {problems}") from e
         bias_hints = BiasHints(names=tuple(parsed.names), words=tuple(parsed.words))
 
-    # Ensure backend is loaded (serialize first-load too). If the user
-    # has disabled transcription in config, surface 503 — the sidecar
-    # is reachable but deliberately can't serve.
+    # A disabled backend or one that cannot be loaded is a 503.
     async with state.lock:
         try:
             backend = state.get_backend()
-        except RuntimeError as e:
+        except state.BackendDisabledError as e:
             raise HTTPException(status_code=503, detail=str(e)) from e
+        except Exception as e:
+            logger.exception("Backend could not be loaded")
+            raise HTTPException(status_code=503, detail=f"Backend could not be loaded: {e}") from e
 
     # Persist the upload to a tempfile because every backend takes a Path.
     config = load_config()

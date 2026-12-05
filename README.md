@@ -79,7 +79,7 @@ says why: `silence` if the VAD found no speech, `blocklist` or
 `repetition` if the output was a hallucination.
 
 A transcription that fails is answered with `502`. If the backend is
-disabled, the answer is `503`.
+disabled or could not be loaded, the answer is `503`.
 
 Requests are transcribed one at a time, so concurrent uploads queue.
 

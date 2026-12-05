@@ -348,6 +348,50 @@ class TestTranscribe:
         assert detail.startswith("mlx-whisper failed: banner")
         assert detail.endswith("Invalid data found in input")
 
+    def test_backend_that_cannot_be_loaded_returns_503(
+        self, client: TestClient, wire_backend, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # given — e.g. the model download fails
+        wire_backend(None)
+
+        def failing_build(_cfg):
+            raise OSError("no route to huggingface.co")
+
+        monkeypatch.setattr(state, "build_inner_backend", failing_build)
+
+        # when
+        response = self._post(client)
+
+        # then
+        assert response.status_code == 503
+        assert response.json() == {
+            "detail": "Backend could not be loaded: no route to huggingface.co"
+        }
+
+    def test_backend_is_loaded_by_a_later_request_once_it_can_be(
+        self, client: TestClient, fake_backend, wire_backend, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # given — the first load attempt fails, the next one works
+        wire_backend(fake_backend)
+        attempts = {"n": 0}
+
+        def flaky_build(_cfg):
+            attempts["n"] += 1
+            if attempts["n"] == 1:
+                raise OSError("no network yet")
+            return fake_backend
+
+        monkeypatch.setattr(state, "build_inner_backend", flaky_build)
+
+        # when
+        first = self._post(client)
+        second = self._post(client)
+
+        # then
+        assert first.status_code == 503
+        assert second.status_code == 200
+        assert second.json()["text"] == "transcribed text"
+
 
 # ── VAD pre-pass integration ─────────────────────────────────────────────────
 

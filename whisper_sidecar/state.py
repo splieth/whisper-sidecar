@@ -1,16 +1,4 @@
-"""Singleton lifecycle state for the sidecar.
-
-The Whisper backend is loaded **once per process** on first
-transcription request and reused across calls — loading a large-v3
-model takes seconds. This module holds the singletons and the
-lazy-loader; routes import from here.
-
-Module-level mutable globals are deliberate: there's one ``app`` per
-process, and Whisper inference is CPU/GPU-bound enough that the
-serialisation via ``inference_semaphore`` is the actual concurrency
-contract — turning these into instance attributes on a class would add
-indirection without adding any per-request isolation.
-"""
+"""The loaded backend and the locks around it, one of each per process."""
 
 from __future__ import annotations
 
@@ -35,6 +23,10 @@ class BackendMeta:
     language: str | None = None
 
 
+class BackendDisabledError(RuntimeError):
+    """``transcription.backend`` is set to ``disabled``."""
+
+
 # ── Singletons ──────────────────────────────────────────────────────────────
 
 started_at: float = time.time()
@@ -51,8 +43,8 @@ backend_meta: BackendMeta = BackendMeta()
 def get_backend() -> TranscriptionBackend:
     """Return the backend, loading it on first use.
 
-    Raises ``RuntimeError`` when transcription is set to ``disabled`` in
-    config.yaml — the route handler surfaces that as a 503.
+    Raises ``BackendDisabledError`` when the config says ``disabled``,
+    and whatever the backend raises when it cannot be loaded.
     """
     global backend, backend_meta
     if backend is not None:
@@ -61,7 +53,7 @@ def get_backend() -> TranscriptionBackend:
     config = load_config()
     loaded = build_inner_backend(config)
     if loaded is None:
-        raise RuntimeError(
+        raise BackendDisabledError(
             "Transcription is disabled in config.yaml (transcription.backend: disabled)."
         )
 

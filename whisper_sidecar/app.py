@@ -18,12 +18,10 @@ logger = logging.getLogger(__name__)
 
 
 class AuthMiddleware:
-    """Require the configured API token on the ``/v1`` endpoints.
+    """Require the API token on the ``/v1`` endpoints, if one is configured.
 
-    Clients send it as ``Authorization: Bearer <token>``. With no token
-    configured, every request passes. ``/healthz`` and the API docs stay
-    open either way. The check runs before the request body is read, so
-    an upload without the token is refused without being received.
+    Runs before the request body is read, so an upload without the
+    token is refused without being received.
     """
 
     def __init__(self, app: ASGIApp) -> None:
@@ -55,11 +53,8 @@ class AuthMiddleware:
 class UploadLimitMiddleware:
     """Refuse request bodies above ``transcription_server.max_upload_mb``.
 
-    The check runs before the multipart body is parsed: a request that
-    announces too large a ``Content-Length`` is answered with 413 without
-    reading it, and a chunked upload is cut off once it crosses the
-    limit. The limit is looked up per request, like the rest of the
-    config, so a change takes effect without a restart.
+    A too large ``Content-Length`` is refused without reading the body;
+    a chunked upload is cut off once it crosses the limit.
     """
 
     def __init__(self, app: ASGIApp) -> None:
@@ -98,19 +93,8 @@ class UploadLimitMiddleware:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    """Pre-warm the transcription backend on startup so ``/v1/info``
-    reports its real identity from the first request rather than after
-    the first ``/v1/transcribe``.
-
-    Without this, a client that probes ``/v1/info`` on a freshly-booted
-    sidecar before any transcribe call has run sees ``backend=None``
-    and ``model=None``. A client that keys a transcription cache on
-    those values would then file every result under an "unknown" key
-    that no later lookup matches. Moving the model load from
-    request-time to startup-time also turns "first transcribe hangs for
-    minutes" into "launchd takes minutes to mark the service ready",
-    which is the right shape for an unattended service.
-    """
+    """Load the backend at startup, so the first request finds it ready
+    and ``/v1/info`` reports it from the start."""
     try:
         state.get_backend()
         logger.info(
@@ -119,12 +103,13 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
             state.backend_meta.model,
             state.backend_meta.language,
         )
-    except RuntimeError as e:
-        # transcription.backend == "disabled" in config.yaml — fine to
-        # skip warmup; /v1/transcribe will return 503 as today.
+    except state.BackendDisabledError as e:
         logger.warning("Backend pre-warm skipped: %s", e)
+    except Exception:
+        # Stay up: dying here is a restart loop under launchd. Every
+        # /v1/transcribe retries the load and answers 503 until it works.
+        logger.exception("Backend could not be loaded at startup")
     yield
-    # No teardown — the backend lives until the process exits.
 
 
 app = FastAPI(

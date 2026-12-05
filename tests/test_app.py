@@ -45,18 +45,22 @@ class TestLifespan:
             assert state.backend_meta.name is None
 
     @pytest.mark.asyncio
-    async def test_lifespan_propagates_unexpected_errors(
-        self, monkeypatch: pytest.MonkeyPatch
+    async def test_lifespan_survives_a_backend_that_cannot_be_loaded(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
-        # given — anything other than the "disabled" RuntimeError signals
-        # a real configuration bug. Don't swallow it.
+        # given — the model cannot be loaded (no network for the download, say)
         def boom(_cfg):
-            raise ValueError("oh no")
+            raise OSError("no route to huggingface.co")
 
         monkeypatch.setattr(state, "build_inner_backend", boom)
         monkeypatch.setattr(state, "load_config", lambda: "cfg")
 
-        # when / then
-        with pytest.raises(ValueError, match="oh no"):
+        # when
+        with caplog.at_level("ERROR"):
             async with lifespan(app):
-                pass  # pragma: no cover
+                # then — up, with nothing loaded
+                assert state.backend is None
+                assert state.backend_meta.name is None
+
+        assert "Backend could not be loaded at startup" in caplog.text
+        assert "no route to huggingface.co" in caplog.text
