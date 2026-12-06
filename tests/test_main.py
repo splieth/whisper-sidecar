@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -60,3 +61,38 @@ class TestMain:
             main_mod.main()
         assert excinfo.value.code == 2
         assert capsys.readouterr().err == "Invalid config: transcription.backend: unknown value\n"
+
+
+class TestEmptyOversizedLog:
+    """The sidecar empties a launchd log file at startup once it is too large."""
+
+    def test_oversized_log_is_emptied_and_stays_writable(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # given — opened for append, the way launchd hands it over
+        monkeypatch.setattr(main_mod, "MAX_LOG_BYTES", 100)
+        log = tmp_path / "sidecar.err.log"
+        log.write_text("x" * 101)
+
+        # when
+        with open(log, "a") as stream:
+            main_mod._empty_oversized_log(stream)
+            stream.write("first line after startup\n")
+
+        # then
+        assert log.read_text() == "first line after startup\n"
+
+    def test_log_within_the_limit_is_left_alone(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # given
+        monkeypatch.setattr(main_mod, "MAX_LOG_BYTES", 100)
+        log = tmp_path / "sidecar.err.log"
+        log.write_text("x" * 100)
+
+        # when
+        with open(log, "a") as stream:
+            main_mod._empty_oversized_log(stream)
+
+        # then
+        assert log.read_text() == "x" * 100
