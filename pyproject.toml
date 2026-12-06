@@ -13,6 +13,10 @@ dependencies = [
     # Whisper backends. Each is imported lazily, only when config.yaml
     # selects it.
     "faster-whisper>=1.0.0",
+    # faster-whisper 1.2.1 opens audio with ``av.open(metadata_errors=...)``,
+    # an argument PyAV 19 removed. Without this limit every faster-whisper
+    # transcription fails. Drop it once faster-whisper supports PyAV 19.
+    "av<19",
     # MLX only exists for Apple Silicon; everywhere else the package is
     # skipped and the mlx-whisper backend is unavailable.
     "mlx-whisper>=0.4.0; sys_platform == 'darwin' and platform_machine == 'arm64'",
