@@ -152,3 +152,8 @@ two blocks the sidecar reads:
 
 The tests fake the backends and never load a real model. They do need
 `ffmpeg`.
+
+    make smoke        # real models, real audio
+
+This loads the `tiny` models, downloading them the first time, and
+transcribes a clip made with `say` or `espeak-ng`.

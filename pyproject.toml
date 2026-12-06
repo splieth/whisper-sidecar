@@ -83,7 +83,8 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra -q"
+addopts = "-ra -q -m 'not smoke'"
+markers = ["smoke: loads real models and transcribes real audio (run with `make smoke`)"]
 # ``async def test_*`` works without explicit @pytest.mark.asyncio.
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"

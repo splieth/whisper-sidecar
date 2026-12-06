@@ -1,4 +1,4 @@
-.PHONY: help install run test lint format typecheck check service-install service-uninstall service-status
+.PHONY: help install run test smoke lint format typecheck check service-install service-uninstall service-status
 
 # launchd settings. Override on the command line to run the sidecar under
 # another application's label, log directory or config file, e.g.
@@ -21,6 +21,7 @@ help:
 	@echo "  install           - Install dependencies into .venv (uv sync)"
 	@echo "  run               - Run the sidecar in the foreground (default 127.0.0.1:7702)"
 	@echo "  test              - Run the test suite"
+	@echo "  smoke             - Transcribe real audio with the tiny models (downloads them once)"
 	@echo "  lint              - ruff check + format check"
 	@echo "  format            - Apply ruff fixes and formatting"
 	@echo "  typecheck         - mypy"
@@ -44,6 +45,9 @@ run:
 
 test:
 	uv run pytest
+
+smoke:
+	uv run pytest -m smoke -v
 
 lint:
 	uv run ruff check .
