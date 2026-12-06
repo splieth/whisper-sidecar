@@ -31,6 +31,10 @@ class BackendDisabledError(RuntimeError):
 
 started_at: float = time.time()
 request_count: int = 0
+# Requests that are being transcribed or wait for their turn.
+pending_requests: int = 0
+# Why the last attempt to load the backend failed; None once it is loaded.
+load_error: str | None = None
 lock: asyncio.Lock = asyncio.Lock()
 inference_semaphore: asyncio.Semaphore = asyncio.Semaphore(1)
 backend: TranscriptionBackend | None = None
@@ -46,12 +50,17 @@ def get_backend() -> TranscriptionBackend:
     Raises ``BackendDisabledError`` when the config says ``disabled``,
     and whatever the backend raises when it cannot be loaded.
     """
-    global backend, backend_meta
+    global backend, backend_meta, load_error
     if backend is not None:
         return backend
 
     config = load_config()
-    loaded = build_inner_backend(config)
+    try:
+        loaded = build_inner_backend(config)
+    except Exception as e:
+        load_error = str(e) or type(e).__name__
+        raise
+    load_error = None
     if loaded is None:
         raise BackendDisabledError(
             "Transcription is disabled in config.yaml (transcription.backend: disabled)."

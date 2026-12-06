@@ -83,8 +83,9 @@ disabled or could not be loaded, the answer is `503`.
 
 Requests are transcribed one at a time, so concurrent uploads queue.
 
-`GET /healthz` and `GET /v1/info` report what is loaded. The full schema
-is at `/docs`.
+`GET /healthz` and `GET /v1/info` report what is loaded. `/v1/info` also
+says how many requests are waiting and, if the backend could not be
+loaded, why. The full schema is at `/docs`.
 
 ## Configuration
 

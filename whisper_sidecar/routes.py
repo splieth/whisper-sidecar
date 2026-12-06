@@ -118,8 +118,9 @@ async def healthz() -> HealthResponse:
     summary="Sidecar identity, configuration, and uptime metrics",
     description=(
         "The loaded backend and model (``null`` if none is loaded), the "
-        "backend named in the config, the default bias hints, uptime and "
-        "the number of successful requests.\n\n"
+        "backend named in the config, the default bias hints, uptime, the "
+        "number of successful requests and how many are waiting. If the "
+        "backend could not be loaded, ``load_error`` says why.\n\n"
         "Clients that cache transcriptions can key the cache on backend "
         "and model."
     ),
@@ -138,6 +139,8 @@ async def info() -> InfoResponse:
         bias=BiasConfig(names=list(bias.names), words=list(bias.words)),
         uptime_seconds=int(time.time() - state.started_at),
         request_count=state.request_count,
+        pending_requests=state.pending_requests,
+        load_error=_shorten(state.load_error) if state.load_error else None,
     )
 
 
@@ -254,6 +257,7 @@ async def transcribe(
     tmp_path: Path | None = None
     vad_path: Path | None = None
     vad_trimmed_ms: int | None = None
+    state.pending_requests += 1
     try:
         with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
             tmp_path = Path(tmp.name)
@@ -310,6 +314,7 @@ async def transcribe(
                 raise HTTPException(status_code=502, detail=_shorten(str(e))) from e
             duration_ms = int((time.time() - started) * 1000)
     finally:
+        state.pending_requests -= 1
         for path in (tmp_path, vad_path):
             if path is not None:
                 try:

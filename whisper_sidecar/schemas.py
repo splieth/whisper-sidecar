@@ -95,6 +95,20 @@ class InfoResponse(BaseModel):
         description="Cumulative successful ``/v1/transcribe`` requests served.",
         examples=[42],
     )
+    pending_requests: int = Field(
+        0,
+        ge=0,
+        description="Requests that are being transcribed or wait for their turn.",
+        examples=[0],
+    )
+    load_error: str | None = Field(
+        None,
+        description=(
+            "Why the configured backend could not be loaded. ``null`` when it "
+            "is loaded or disabled. Every ``/v1/transcribe`` retries the load."
+        ),
+        examples=[None],
+    )
 
     model_config = {
         "json_schema_extra": {
@@ -107,6 +121,8 @@ class InfoResponse(BaseModel):
                     "bias": {"names": ["Anna", "Ben"], "words": []},
                     "uptime_seconds": 3712,
                     "request_count": 42,
+                    "pending_requests": 0,
+                    "load_error": None,
                 }
             ]
         }

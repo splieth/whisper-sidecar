@@ -111,6 +111,8 @@ def reset_state(monkeypatch: pytest.MonkeyPatch) -> None:
     state.backend = None
     state.backend_meta = BackendMeta()
     state.request_count = 0
+    state.pending_requests = 0
+    state.load_error = None
     config_module._cached = None
     config_module._cached_version = None
     config_module._logged_failure = None

@@ -95,6 +95,116 @@ class TestInfo:
         assert body["uptime_seconds"] >= 0
         assert body["request_count"] == 0
 
+    def test_load_error_is_reported_until_the_backend_loads(
+        self, client: TestClient, fake_backend, wire_backend, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # given — the first load attempt fails, the next one works
+        wire_backend(fake_backend)
+        attempts = {"n": 0}
+
+        def flaky_build(_cfg):
+            attempts["n"] += 1
+            if attempts["n"] == 1:
+                raise OSError("no route to huggingface.co")
+            return fake_backend
+
+        monkeypatch.setattr(state, "build_inner_backend", flaky_build)
+        upload = {"file": ("voice.opus", b"\x00\x01", "application/octet-stream")}
+
+        # when
+        before = client.get("/v1/info").json()
+        client.post("/v1/transcribe", files=upload)
+        after_failure = client.get("/v1/info").json()
+        client.post("/v1/transcribe", files=upload)
+        after_success = client.get("/v1/info").json()
+
+        # then
+        assert before["load_error"] is None
+        assert after_failure["load_error"] == "no route to huggingface.co"
+        assert after_failure["backend"] is None
+        assert after_success["load_error"] is None
+        assert after_success["backend"] == "fake-backend"
+
+    def test_disabled_backend_is_not_a_load_error(self, client: TestClient, wire_backend) -> None:
+        # given
+        wire_backend(None, backend="disabled")
+
+        # when
+        client.post(
+            "/v1/transcribe",
+            files={"file": ("voice.opus", b"\x00\x01", "application/octet-stream")},
+        )
+
+        # then
+        assert client.get("/v1/info").json()["load_error"] is None
+
+    async def test_pending_requests_counts_running_and_waiting_uploads(
+        self, wire_backend, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # given — a backend that holds every request until it is released
+        release = threading.Event()
+
+        class _BlockingBackend:
+            name = "blocking-backend"
+            model_id = "fake-v1"
+
+            def transcribe(self, audio_path: Path, bias, initial_prompt=None) -> str | None:  # noqa: ARG002
+                release.wait(timeout=10)
+                return "done"
+
+        wire_backend(_BlockingBackend())
+        monkeypatch.setattr(state, "inference_semaphore", asyncio.Semaphore(1))
+        monkeypatch.setattr(state, "lock", asyncio.Lock())
+        transport = httpx.ASGITransport(app=app)
+
+        async with httpx.AsyncClient(transport=transport, base_url="http://sidecar") as http:
+            uploads = [
+                asyncio.create_task(
+                    http.post(
+                        "/v1/transcribe",
+                        files={"file": ("voice.opus", b"\x00\x01", "application/octet-stream")},
+                    )
+                )
+                for _ in range(3)
+            ]
+            for _ in range(200):
+                if state.pending_requests == 3:
+                    break
+                await asyncio.sleep(0.01)
+
+            # when — one upload is running, two are waiting behind it
+            during = (await http.get("/v1/info")).json()
+            release.set()
+            responses = await asyncio.gather(*uploads)
+            after = (await http.get("/v1/info")).json()
+
+        # then
+        assert during["pending_requests"] == 3
+        assert [r.status_code for r in responses] == [200, 200, 200]
+        assert after["pending_requests"] == 0
+        assert after["request_count"] == 3
+
+    def test_failed_request_is_no_longer_pending(self, client: TestClient, wire_backend) -> None:
+        # given
+        class _FailingBackend:
+            name = "failing-backend"
+            model_id = "fake-v1"
+
+            def transcribe(self, audio_path: Path, bias, initial_prompt=None) -> str | None:  # noqa: ARG002
+                raise TranscriptionError("model exploded")
+
+        wire_backend(_FailingBackend())
+
+        # when
+        response = client.post(
+            "/v1/transcribe",
+            files={"file": ("voice.opus", b"\x00\x01", "application/octet-stream")},
+        )
+
+        # then
+        assert response.status_code == 502
+        assert state.pending_requests == 0
+
     def test_request_count_reflects_prior_transcribes(
         self,
         client: TestClient,
