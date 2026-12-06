@@ -3,6 +3,8 @@ name = "whisper-sidecar"
 version = "0.1.0"
 description = "HTTP sidecar that owns Whisper inference (faster-whisper / mlx-whisper / OpenAI) behind one small API."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.14"
 dependencies = [
     "fastapi[standard]>=0.115.0",

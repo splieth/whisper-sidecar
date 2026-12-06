@@ -158,3 +158,7 @@ The tests fake the backends and never load a real model. They do need
 
 This loads the `tiny` models, downloading them the first time, and
 transcribes a clip made with `say` or `espeak-ng`.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
