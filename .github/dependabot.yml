@@ -1,14 +1,20 @@
+# Managed by splieth/repo-manager, don't edit.
+# repoman generates the list below from the manifests in this repo.
 version: 2
 updates:
-  - package-ecosystem: uv
-    directory: /
+  - package-ecosystem: github-actions
+    directories:
+      - "/"
     schedule:
       interval: weekly
     groups:
-      python:
-        patterns: ["*"]
-
-  - package-ecosystem: github-actions
-    directory: /
+      github-actions:
+        update-types: [minor, patch]
+  - package-ecosystem: uv
+    directories:
+      - "/"
     schedule:
       interval: weekly
+    groups:
+      uv:
+        update-types: [minor, patch]
