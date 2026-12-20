@@ -1,5 +1,6 @@
 """MLX-Whisper transcription backend — Apple Silicon native inference via MLX."""
 
+import gc
 import logging
 from pathlib import Path
 
@@ -43,6 +44,17 @@ class MLXWhisperBackend:
         if self._language:
             kwargs["language"] = self._language
         mlx_whisper.transcribe(np.zeros(16_000, dtype=np.float32), **kwargs)
+
+    def unload(self) -> None:
+        """Free the model. mlx-whisper caches it in ``ModelHolder``, and
+        MLX keeps the freed buffers until its own cache is cleared."""
+        import mlx.core as mx
+        from mlx_whisper.transcribe import ModelHolder
+
+        ModelHolder.model = None
+        ModelHolder.model_path = None
+        gc.collect()
+        mx.clear_cache()
 
     def transcribe(
         self,

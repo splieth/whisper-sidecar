@@ -120,7 +120,8 @@ async def healthz() -> HealthResponse:
         "The loaded backend and model (``null`` if none is loaded), the "
         "backend named in the config, the default bias hints, uptime, the "
         "number of successful requests and how many are waiting. If the "
-        "backend could not be loaded, ``load_error`` says why.\n\n"
+        "backend could not be loaded, ``load_error`` says why. Backend and "
+        "model stay set while the model is unloaded for being idle.\n\n"
         "Clients that cache transcriptions can key the cache on backend "
         "and model."
     ),
@@ -315,6 +316,7 @@ async def transcribe(
             duration_ms = int((time.time() - started) * 1000)
     finally:
         state.pending_requests -= 1
+        state.last_used = time.monotonic()
         for path in (tmp_path, vad_path):
             if path is not None:
                 try:

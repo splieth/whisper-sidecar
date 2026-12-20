@@ -1,4 +1,4 @@
-"""Tests for ``state.get_backend()`` and the backend identity it records."""
+"""Tests for ``state.get_backend()``, the backend identity it records and the idle unload."""
 
 from __future__ import annotations
 
@@ -108,3 +108,105 @@ class TestGetBackend:
 
         # then
         assert state.backend_meta.language is None
+
+
+class TestUnloadIfIdle:
+    @pytest.fixture
+    def loaded(self, monkeypatch: pytest.MonkeyPatch, make_config):
+        """Factory: load ``backend`` under a config with the given idle limit."""
+
+        def _load(backend, minutes: float):
+            config = make_config(idle_unload_minutes=minutes)
+            monkeypatch.setattr(state, "build_inner_backend", lambda _config: backend)
+            monkeypatch.setattr(state, "load_config", lambda: config)
+            state.get_backend()
+
+        return _load
+
+    def test_idle_backend_is_unloaded_and_keeps_its_identity(self, loaded, fake_backend) -> None:
+        # given — the last request ended eleven minutes ago
+        loaded(fake_backend, minutes=10)
+        state.last_used -= 11 * 60
+
+        # when
+        unloaded = state.unload_if_idle()
+
+        # then
+        assert unloaded is True
+        assert fake_backend.unloaded is True
+        assert state.backend is None
+        assert state.backend_meta.name == "fake-backend"
+        assert state.backend_meta.model == "fake-v1"
+
+    def test_recently_used_backend_stays_loaded(self, loaded, fake_backend) -> None:
+        # given
+        loaded(fake_backend, minutes=10)
+        state.last_used -= 9 * 60
+
+        # when
+        unloaded = state.unload_if_idle()
+
+        # then
+        assert unloaded is False
+        assert state.backend is fake_backend
+
+    def test_setting_of_zero_never_unloads(self, loaded, fake_backend) -> None:
+        # given
+        loaded(fake_backend, minutes=0)
+        state.last_used -= 24 * 60 * 60
+
+        # when
+        unloaded = state.unload_if_idle()
+
+        # then
+        assert unloaded is False
+        assert state.backend is fake_backend
+
+    def test_backend_is_kept_while_a_request_is_pending(self, loaded, fake_backend) -> None:
+        # given — a long transcription that started before the limit passed
+        loaded(fake_backend, minutes=10)
+        state.last_used -= 11 * 60
+        state.pending_requests = 1
+
+        # when
+        unloaded = state.unload_if_idle()
+
+        # then
+        assert unloaded is False
+        assert fake_backend.unloaded is False
+
+    def test_backend_without_a_model_is_left_alone(self, loaded) -> None:
+        # given — like the OpenAI backend, which has no ``unload``
+        class _Remote:
+            name = "remote"
+            model_id = "v0"
+
+            def transcribe(self, *_a, **_k):  # noqa: ANN001
+                return None
+
+        backend = _Remote()
+        loaded(backend, minutes=10)
+        state.last_used -= 11 * 60
+
+        # when
+        unloaded = state.unload_if_idle()
+
+        # then
+        assert unloaded is False
+        assert state.backend is backend
+
+    def test_nothing_loaded_is_not_an_error(self) -> None:
+        assert state.unload_if_idle() is False
+
+    def test_next_use_loads_the_backend_again(self, loaded, fake_backend) -> None:
+        # given
+        loaded(fake_backend, minutes=10)
+        state.last_used -= 11 * 60
+        state.unload_if_idle()
+
+        # when
+        reloaded = state.get_backend()
+
+        # then — and the idle clock starts over
+        assert reloaded is fake_backend
+        assert state.unload_if_idle() is False

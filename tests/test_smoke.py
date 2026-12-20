@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from whisper_sidecar import state
 from whisper_sidecar.app import app
 
 pytestmark = pytest.mark.smoke
@@ -71,6 +72,8 @@ def client(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.M
         "  mlx_whisper:\n"
         "    model: tiny\n"
         "    language: en\n"
+        "transcription_server:\n"
+        "  idle_unload_minutes: 10\n"
     )
     monkeypatch.setenv("WHISPER_SIDECAR_CONFIG", str(config))
     with TestClient(app) as test_client:
@@ -121,3 +124,22 @@ def test_silence_never_reaches_the_model(client: TestClient, tmp_path: Path) -> 
     # then
     assert body["text"] is None
     assert body["filtered_reason"] == "silence"
+
+
+def test_unloaded_model_is_loaded_again_for_the_next_request(
+    client: TestClient, tmp_path: Path
+) -> None:
+    # given — the model has been idle for longer than the limit
+    clip = _speak(SENTENCE, tmp_path)
+    state.last_used -= 11 * 60
+
+    # when
+    unloaded = state.unload_if_idle()
+    info = client.get("/v1/info").json()
+    body = _transcribe(client, clip)
+
+    # then
+    assert unloaded is True
+    assert info["model"] == "tiny"
+    assert body["text"] is not None
+    assert "quick brown fox" in _words(body["text"])

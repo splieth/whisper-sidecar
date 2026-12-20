@@ -502,6 +502,48 @@ class TestTranscribe:
         assert second.status_code == 200
         assert second.json()["text"] == "transcribed text"
 
+    def test_unloaded_backend_is_still_reported_and_loads_on_the_next_request(
+        self, client: TestClient, fake_backend, wire_backend, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # given — one request, then more idle time than the limit allows
+        wire_backend(fake_backend, idle_unload_minutes=10)
+        builds: list[object] = []
+        monkeypatch.setattr(
+            state, "build_inner_backend", lambda cfg: (builds.append(cfg), fake_backend)[1]
+        )
+        self._post(client)
+        state.last_used -= 11 * 60
+
+        # when
+        unloaded = state.unload_if_idle()
+        info = client.get("/v1/info").json()
+        health = client.get("/healthz").json()
+        response = self._post(client)
+
+        # then
+        assert unloaded is True
+        assert (info["backend"], info["model"]) == ("fake-backend", "fake-v1")
+        assert (health["backend"], health["model"]) == ("fake-backend", "fake-v1")
+        assert response.status_code == 200
+        assert response.json()["text"] == "transcribed text"
+        assert len(builds) == 2
+
+    def test_a_request_restarts_the_idle_clock(
+        self, client: TestClient, fake_backend, wire_backend
+    ) -> None:
+        # given — loaded long ago, but a request has just finished
+        wire_backend(fake_backend, idle_unload_minutes=10)
+        state.get_backend()
+        state.last_used -= 11 * 60
+        self._post(client)
+
+        # when
+        unloaded = state.unload_if_idle()
+
+        # then
+        assert unloaded is False
+        assert state.backend is fake_backend
+
 
 # ── VAD pre-pass integration ─────────────────────────────────────────────────
 

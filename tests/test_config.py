@@ -98,6 +98,24 @@ class TestServerConfig:
         # then
         assert config.transcription_server.max_upload_mb == 25
 
+    def test_idle_unload_is_off_by_default(self) -> None:
+        assert ServerConfig().idle_unload_minutes == 0
+
+    def test_idle_unload_must_not_be_negative(self) -> None:
+        with pytest.raises(ValidationError):
+            ServerConfig(idle_unload_minutes=-1)
+
+    def test_idle_unload_is_read_from_yaml(self, tmp_path: Path) -> None:
+        # given
+        cfg_file = tmp_path / "config.yaml"
+        cfg_file.write_text("transcription_server:\n  idle_unload_minutes: 0.5\n")
+
+        # when
+        config = Config.load(cfg_file)
+
+        # then
+        assert config.transcription_server.idle_unload_minutes == 0.5
+
 
 class TestConfigValidation:
     def test_unknown_backend_is_rejected(self) -> None:

@@ -46,6 +46,10 @@ class FakeBackend:
     language: str | None = None
     result: str | None = "transcribed text"
     calls: list[tuple[Path, BiasHints, str | None]] = field(default_factory=list)
+    unloaded: bool = False
+
+    def unload(self) -> None:
+        self.unloaded = True
 
     def transcribe(
         self,
@@ -71,6 +75,7 @@ def make_config():
         vad_enabled: bool = False,
         max_upload_mb: int = 100,
         api_token: str = "",
+        idle_unload_minutes: float = 0,
     ) -> Config:
         return Config(
             transcription=TranscriptionConfig(
@@ -79,7 +84,11 @@ def make_config():
                 filter_hallucinations=filter_hallucinations,
                 vad=VadConfig(enabled=vad_enabled),
             ),
-            transcription_server=ServerConfig(max_upload_mb=max_upload_mb, api_token=api_token),
+            transcription_server=ServerConfig(
+                max_upload_mb=max_upload_mb,
+                api_token=api_token,
+                idle_unload_minutes=idle_unload_minutes,
+            ),
         )
 
     return _factory

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, HTTPException
 from starlette.datastructures import Headers
@@ -15,6 +16,9 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from . import routes, state
 
 logger = logging.getLogger(__name__)
+
+# Seconds between two checks for an idle model.
+IDLE_CHECK_SECONDS = 30.0
 
 
 class AuthMiddleware:
@@ -91,10 +95,20 @@ class UploadLimitMiddleware:
         await self.app(scope, limited_receive, send)
 
 
+async def _unload_when_idle() -> None:
+    while True:
+        await asyncio.sleep(IDLE_CHECK_SECONDS)
+        try:
+            state.unload_if_idle()
+        except Exception:
+            logger.exception("Idle model could not be unloaded")
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """Load the backend at startup, so the first request finds it ready
-    and ``/v1/info`` reports it from the start."""
+    and ``/v1/info`` reports it from the start. While the app runs, a
+    task unloads the model when it has been idle for too long."""
     try:
         state.get_backend()
         logger.info(
@@ -109,7 +123,14 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         # Stay up: dying here is a restart loop under launchd. Every
         # /v1/transcribe retries the load and answers 503 until it works.
         logger.exception("Backend could not be loaded at startup")
-    yield
+
+    idle_watch = asyncio.create_task(_unload_when_idle())
+    try:
+        yield
+    finally:
+        idle_watch.cancel()
+        with suppress(asyncio.CancelledError):
+            await idle_watch
 
 
 app = FastAPI(

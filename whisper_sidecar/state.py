@@ -39,6 +39,8 @@ lock: asyncio.Lock = asyncio.Lock()
 inference_semaphore: asyncio.Semaphore = asyncio.Semaphore(1)
 backend: TranscriptionBackend | None = None
 backend_meta: BackendMeta = BackendMeta()
+# When the backend was loaded or last finished a request (monotonic clock).
+last_used: float = time.monotonic()
 
 
 # ── Lazy loader ─────────────────────────────────────────────────────────────
@@ -50,7 +52,7 @@ def get_backend() -> TranscriptionBackend:
     Raises ``BackendDisabledError`` when the config says ``disabled``,
     and whatever the backend raises when it cannot be loaded.
     """
-    global backend, backend_meta, load_error
+    global backend, backend_meta, last_used, load_error
     if backend is not None:
         return backend
 
@@ -67,6 +69,7 @@ def get_backend() -> TranscriptionBackend:
         )
 
     backend = loaded
+    last_used = time.monotonic()
     backend_meta = BackendMeta(
         name=getattr(loaded, "name", "unknown"),
         model=getattr(loaded, "model_id", None),
@@ -79,3 +82,25 @@ def get_backend() -> TranscriptionBackend:
         backend_meta.language,
     )
     return backend
+
+
+def unload_if_idle() -> bool:
+    """Unload the model after ``idle_unload_minutes`` without a request.
+
+    ``backend_meta`` stays, because clients key their caches on backend
+    and model and read ``null`` as "not ready". The next
+    ``get_backend()`` loads the model again.
+    """
+    global backend
+    # The OpenAI backend holds no model and has no ``unload``.
+    unload = getattr(backend, "unload", None)
+    if unload is None or pending_requests:
+        return False
+    minutes = load_config().transcription_server.idle_unload_minutes
+    if not minutes or time.monotonic() - last_used < minutes * 60:
+        return False
+
+    backend = None
+    unload()
+    logger.info("Unloaded %s after %g idle minutes", backend_meta.name, minutes)
+    return True
