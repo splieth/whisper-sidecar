@@ -107,6 +107,13 @@ Uploads are capped at 100 MiB (`transcription_server.max_upload_mb`).
 The VAD decodes the whole clip into memory, about 230 MB per hour of
 audio, so a small file with a lot of audio in it can still be expensive.
 
+The model stays in memory for as long as the sidecar runs. Set
+`transcription_server.idle_unload_minutes` to unload it after that many
+minutes without a request. The next request loads it again, which takes
+as long as it did at startup. `/healthz` and `/v1/info` keep reporting
+backend and model in the meantime. The OpenAI backend has no model to
+unload.
+
 Without `transcription_server.api_token` there is no authentication.
 With it, `/v1/transcribe` and `/v1/info` only answer requests that carry
 `Authorization: Bearer <token>`; `/healthz` stays open. The token can

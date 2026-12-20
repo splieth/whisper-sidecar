@@ -83,6 +83,8 @@ class ServerConfig(BaseModel):
     # Sent by clients as ``Authorization: Bearer <token>``. Empty: taken
     # from WHISPER_SIDECAR_TOKEN; if that is empty too, no token is required.
     api_token: str = Field(default="")
+    # Minutes without a request before the model is unloaded. 0: never.
+    idle_unload_minutes: float = Field(default=0, ge=0)
 
     def effective_api_token(self) -> str:
         """The token requests must carry, or ``""`` when none is required."""

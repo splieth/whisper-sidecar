@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
+from whisper_sidecar import app as app_module
 from whisper_sidecar import state
 from whisper_sidecar.app import app, lifespan
 
@@ -64,3 +67,26 @@ class TestLifespan:
 
         assert "Backend could not be loaded at startup" in caplog.text
         assert "no route to huggingface.co" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_lifespan_unloads_the_backend_once_it_is_idle(
+        self, monkeypatch: pytest.MonkeyPatch, fake_backend, make_config
+    ) -> None:
+        # given — a short check interval, and a backend last used long ago
+        config = make_config(idle_unload_minutes=10)
+        monkeypatch.setattr(state, "build_inner_backend", lambda _cfg: fake_backend)
+        monkeypatch.setattr(state, "load_config", lambda: config)
+        monkeypatch.setattr(app_module, "IDLE_CHECK_SECONDS", 0.01)
+
+        # when
+        async with lifespan(app):
+            state.last_used -= 11 * 60
+            for _ in range(200):
+                if state.backend is None:
+                    break
+                await asyncio.sleep(0.01)
+
+            # then
+            assert state.backend is None
+            assert fake_backend.unloaded is True
+            assert state.backend_meta.name == fake_backend.name

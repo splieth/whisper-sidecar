@@ -29,6 +29,10 @@ class FasterWhisperBackend:
     def model_id(self) -> str:
         return self._model_name
 
+    def unload(self) -> None:
+        """Free the model weights."""
+        self.model.model.unload_model()
+
     def transcribe(
         self,
         audio_path: Path,

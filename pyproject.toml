@@ -80,7 +80,7 @@ disallow_untyped_calls = false
 disallow_any_generics = false
 
 [[tool.mypy.overrides]]
-module = ["silero_vad", "mlx_whisper", "faster_whisper"]
+module = ["silero_vad", "mlx.*", "mlx_whisper", "mlx_whisper.*", "faster_whisper"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

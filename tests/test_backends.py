@@ -5,6 +5,8 @@ The Whisper libraries are patched at their boundary, so no model is loaded.
 
 from __future__ import annotations
 
+import sys
+import types
 from pathlib import Path
 from typing import Any
 
@@ -219,6 +221,35 @@ class TestMLXWhisperBackend:
         # then
         assert captured["initial_prompt"] == "just context"
 
+    def test_unload_empties_the_model_cache_of_mlx_whisper_and_of_mlx(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # given — stand-ins for the two modules that hold on to the model
+        from whisper_sidecar.backends.mlx_whisper_backend import MLXWhisperBackend
+
+        class _ModelHolder:
+            model: Any = object()
+            model_path: Any = "mlx-community/whisper-tiny-mlx"
+
+        cleared: list[bool] = []
+        transcribe_mod = types.ModuleType("mlx_whisper.transcribe")
+        transcribe_mod.ModelHolder = _ModelHolder  # type: ignore[attr-defined]
+        core_mod = types.ModuleType("mlx.core")
+        core_mod.clear_cache = lambda: cleared.append(True)  # type: ignore[attr-defined]
+        mlx_mod = types.ModuleType("mlx")
+        mlx_mod.core = core_mod  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "mlx_whisper.transcribe", transcribe_mod)
+        monkeypatch.setitem(sys.modules, "mlx", mlx_mod)
+        monkeypatch.setitem(sys.modules, "mlx.core", core_mod)
+
+        # when
+        MLXWhisperBackend(model="tiny").unload()
+
+        # then
+        assert _ModelHolder.model is None
+        assert _ModelHolder.model_path is None
+        assert cleared == [True]
+
 
 # ── FasterWhisperBackend ──────────────────────────────────────────────────────
 
@@ -244,6 +275,18 @@ class TestFasterWhisperBackend:
         monkeypatch.setattr(fw_mod, "WhisperModel", _StubModel)
         backend = FasterWhisperBackend(**kwargs)
         return backend, captured
+
+    def test_unload_releases_the_model_weights(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # given — faster-whisper keeps the CTranslate2 model in ``.model``
+        backend, _ = self._make(monkeypatch)
+        unloads: list[bool] = []
+        backend.model.model = types.SimpleNamespace(unload_model=lambda: unloads.append(True))
+
+        # when
+        backend.unload()
+
+        # then
+        assert unloads == [True]
 
     def test_missing_audio_raises(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         # given

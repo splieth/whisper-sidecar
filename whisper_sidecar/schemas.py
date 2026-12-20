@@ -59,7 +59,8 @@ class InfoResponse(BaseModel):
     backend: str | None = Field(
         None,
         description=(
-            "Name of the **currently-loaded** backend. ``null`` when the "
+            "Name of the backend that was loaded last. It stays set while "
+            "the model is unloaded for being idle. ``null`` when the "
             "backend is disabled or could not be loaded."
         ),
         examples=["faster-whisper"],
