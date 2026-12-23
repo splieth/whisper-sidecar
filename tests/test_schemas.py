@@ -61,6 +61,7 @@ class TestInfoResponse:
         base: dict[str, object] = {
             "configured_backend": "mlx-whisper",
             "bias": BiasConfig(),
+            "openai": {"available": False, "model": "whisper-1"},
             "uptime_seconds": 10,
             "request_count": 0,
         }

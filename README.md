@@ -62,6 +62,9 @@ The first start downloads the model and can take a while.
   replaces the bias hints from the config for this request.
 - `initial_prompt` (optional): text Whisper gets as context, for example
   the previous messages of a conversation.
+- `backend` (optional): `openai` sends this one request to OpenAI's API,
+  whatever backend the sidecar is configured with. See
+  [One request through OpenAI](#one-request-through-openai).
 
 ```json
 {
@@ -86,6 +89,37 @@ Requests are transcribed one at a time, so concurrent uploads queue.
 `GET /healthz` and `GET /v1/info` report what is loaded. `/v1/info` also
 says how many requests are waiting and, if the backend could not be
 loaded, why. The full schema is at `/docs`.
+
+### One request through OpenAI
+
+A sidecar that runs a local model can still hand single requests to
+OpenAI. The client asks for it:
+
+```
+curl -X POST http://127.0.0.1:7702/v1/transcribe \
+  -F file=@voicenote.opus \
+  -F backend=openai
+```
+
+The audio of that request leaves the machine. The local model is not
+loaded for it, and the request does not wait for local transcriptions
+that are running: it only queues for the VAD. Bias hints, the VAD and
+the hallucination filter apply as usual, and `backend` and `model` in
+the answer name OpenAI and its model.
+
+It needs an API key, in `transcription.openai.api_key` or in the
+`OPENAI_API_KEY` environment variable of the sidecar. The model is
+`transcription.openai.model`. `/v1/info` reports both, so a client can
+check before it uploads:
+
+```json
+"openai": {"available": true, "model": "whisper-1"}
+```
+
+Without a key the request is answered with `503`. `backend` may also
+name the configured backend, which changes nothing; any other value is a
+`400`. An older sidecar ignores the field and transcribes locally, so
+check for `openai` in `/v1/info` if that matters to you.
 
 ## Configuration
 

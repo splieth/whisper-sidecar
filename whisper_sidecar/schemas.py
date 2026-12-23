@@ -53,6 +53,24 @@ class BiasConfig(BaseModel):
     )
 
 
+class OpenAIInfo(BaseModel):
+    """What a request gets that picks OpenAI with ``backend=openai``."""
+
+    available: bool = Field(
+        ...,
+        description=(
+            "Whether the sidecar has an API key for OpenAI. Without one, a "
+            "request with ``backend=openai`` is answered with ``503``."
+        ),
+        examples=[True],
+    )
+    model: str = Field(
+        ...,
+        description="The OpenAI model such a request is transcribed with.",
+        examples=["whisper-1"],
+    )
+
+
 class InfoResponse(BaseModel):
     """Full sidecar identity + uptime + config snapshot."""
 
@@ -84,6 +102,14 @@ class InfoResponse(BaseModel):
         examples=["de"],
     )
     bias: BiasConfig
+    openai: OpenAIInfo = Field(
+        ...,
+        description=(
+            "The route ``backend=openai`` on ``/v1/transcribe`` takes, next "
+            "to the configured backend. Clients that cache transcriptions "
+            "key such results on ``openai`` and this model."
+        ),
+    )
     uptime_seconds: int = Field(
         ...,
         ge=0,
@@ -120,6 +146,7 @@ class InfoResponse(BaseModel):
                     "model": "large-v3",
                     "language": "de",
                     "bias": {"names": ["Anna", "Ben"], "words": []},
+                    "openai": {"available": True, "model": "whisper-1"},
                     "uptime_seconds": 3712,
                     "request_count": 42,
                     "pending_requests": 0,
