@@ -13,6 +13,7 @@ from fastapi.security import HTTPBearer
 from pydantic import ValidationError
 
 from . import state
+from .backends import OPENAI, build_openai_backend, openai_available
 from .config import load_config
 from .hallucinations import filter_hallucinations
 from .preprocess import trim_silence
@@ -21,6 +22,7 @@ from .schemas import (
     ErrorResponse,
     HealthResponse,
     InfoResponse,
+    OpenAIInfo,
     TranscribeResponse,
 )
 from .types import BiasHints, TranscriptionBackend, TranscriptionError
@@ -121,7 +123,9 @@ async def healthz() -> HealthResponse:
         "backend named in the config, the default bias hints, uptime, the "
         "number of successful requests and how many are waiting. If the "
         "backend could not be loaded, ``load_error`` says why. Backend and "
-        "model stay set while the model is unloaded for being idle.\n\n"
+        "model stay set while the model is unloaded for being idle. "
+        "``openai`` says whether a request may pick OpenAI with "
+        "``backend=openai`` and which model it then gets.\n\n"
         "Clients that cache transcriptions can key the cache on backend "
         "and model."
     ),
@@ -138,6 +142,9 @@ async def info() -> InfoResponse:
         model=state.backend_meta.model,
         language=state.backend_meta.language,
         bias=BiasConfig(names=list(bias.names), words=list(bias.words)),
+        openai=OpenAIInfo(
+            available=openai_available(config), model=config.transcription.openai.model
+        ),
         uptime_seconds=int(time.time() - state.started_at),
         request_count=state.request_count,
         pending_requests=state.pending_requests,
@@ -160,7 +167,13 @@ async def info() -> InfoResponse:
         '  ``{"names": [...], "words": [...]}``.\n'
         "- ``initial_prompt`` *(optional)* — short text (about 200 "
         "  characters) passed to Whisper as context, for example the "
-        "  preceding messages of a conversation.\n\n"
+        "  preceding messages of a conversation.\n"
+        "- ``backend`` *(optional)* — ``openai`` sends this one request to "
+        "  OpenAI's API, whatever backend is configured: the local model "
+        "  is not loaded and the request does not wait for local "
+        "  inference. The audio leaves the machine. It needs an API key "
+        "  (``/v1/info`` says whether there is one). The name of the "
+        "  configured backend is accepted and changes nothing.\n\n"
         "**Result**: ``text`` is ``null`` when there is nothing usable, and "
         "``filtered_reason`` says why: the VAD found no speech, or the "
         "hallucination filter rejected the output. An artefact inside a "
@@ -172,7 +185,8 @@ async def info() -> InfoResponse:
         "  -F file=@voicenote.opus \\\n"
         '  -F \'bias={"names": ["Anna"]}\'\n'
         "```\n\n"
-        "Requests are transcribed one at a time; concurrent uploads queue."
+        "Requests are transcribed one at a time; concurrent uploads queue. "
+        "A request that picks OpenAI only queues for the VAD."
     ),
     tags=["transcription"],
     dependencies=[_token_in_docs],
@@ -180,7 +194,9 @@ async def info() -> InfoResponse:
         401: {"model": ErrorResponse, "description": "Missing or wrong API token."},
         400: {
             "model": ErrorResponse,
-            "description": "Empty upload or malformed ``bias``.",
+            "description": (
+                "Empty upload, malformed ``bias``, or a ``backend`` the sidecar does not offer."
+            ),
         },
         413: {
             "model": ErrorResponse,
@@ -195,7 +211,8 @@ async def info() -> InfoResponse:
             "description": (
                 "Backend is set to ``disabled`` in ``config.yaml`` or could "
                 "not be loaded — the sidecar is reachable but won't "
-                "transcribe."
+                "transcribe. Or the request picked OpenAI and there is no "
+                "API key."
             ),
         },
     },
@@ -225,6 +242,15 @@ async def transcribe(
         ),
         examples=["Hallo Anna, kommst du morgen mit nach Hamburg?"],
     ),
+    backend: str | None = Form(
+        None,
+        description=(
+            "``openai`` transcribes this request with OpenAI's API, "
+            "whatever backend is configured. When omitted, or when it names "
+            "the configured backend, that one is used."
+        ),
+        examples=["openai"],
+    ),
 ) -> TranscribeResponse:
     first_chunk = await file.read(_UPLOAD_CHUNK_BYTES)
     if not first_chunk:
@@ -242,18 +268,60 @@ async def transcribe(
             raise HTTPException(status_code=400, detail=f"Invalid bias: {problems}") from e
         bias_hints = BiasHints(names=tuple(parsed.names), words=tuple(parsed.words))
 
-    # A disabled backend or one that cannot be loaded is a 503.
-    async with state.lock:
+    config = load_config()
+    configured = config.transcription.backend
+    requested = (backend or "").strip().lower() or configured
+    if requested not in (configured, OPENAI):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Unknown backend {requested!r}: this sidecar runs {configured}, "
+                f"and a request can pick {OPENAI} instead."
+            ),
+        )
+    # A request for OpenAI on a sidecar that runs something else. It
+    # leaves the local backend alone: not loaded, not kept from unloading.
+    via_openai = requested == OPENAI and configured != OPENAI
+
+    engine: TranscriptionBackend
+    if via_openai:
+        if not openai_available(config):
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "OpenAI is not available on this sidecar: set "
+                    "transcription.openai.api_key or OPENAI_API_KEY."
+                ),
+            )
+        engine = build_openai_backend(config)
+        used = state.BackendMeta(name=OPENAI, model=engine.model_id)
+    else:
+        # A disabled backend or one that cannot be loaded is a 503.
+        async with state.lock:
+            try:
+                engine = state.get_backend()
+            except state.BackendDisabledError as e:
+                raise HTTPException(status_code=503, detail=str(e)) from e
+            except Exception as e:
+                logger.exception("Backend could not be loaded")
+                raise HTTPException(
+                    status_code=503, detail=f"Backend could not be loaded: {e}"
+                ) from e
+        used = state.backend_meta
+
+    async def run_engine(audio: Path) -> tuple[str | None, int]:
+        """The text and how long the engine took, or a 502."""
+        started = time.time()
         try:
-            backend = state.get_backend()
-        except state.BackendDisabledError as e:
-            raise HTTPException(status_code=503, detail=str(e)) from e
-        except Exception as e:
-            logger.exception("Backend could not be loaded")
-            raise HTTPException(status_code=503, detail=f"Backend could not be loaded: {e}") from e
+            text = await asyncio.to_thread(
+                _transcribe_blocking, engine, audio, bias_hints, initial_prompt
+            )
+        except TranscriptionError as e:
+            logger.error("Transcription of %s failed: %s", file.filename or "<upload>", e)
+            raise HTTPException(status_code=502, detail=_shorten(str(e))) from e
+        return text, int((time.time() - started) * 1000)
 
     # Persist the upload to a tempfile because every backend takes a Path.
-    config = load_config()
     suffix = _suffix_from_filename(file.filename)
     tmp_path: Path | None = None
     vad_path: Path | None = None
@@ -267,56 +335,59 @@ async def transcribe(
                 tmp.write(chunk)
                 chunk = await file.read(_UPLOAD_CHUNK_BYTES)
 
-        # One request at a time from here on, VAD included: the Silero
-        # model is shared and keeps state between calls, and each pass
-        # holds the whole decoded clip in memory.
-        async with state.inference_semaphore:
-            # No speech at all skips Whisper. A VAD failure is not fatal:
-            # the raw audio is transcribed instead.
-            inference_input = tmp_path
-            if config.transcription.vad.enabled:
-                try:
-                    vad_result = await asyncio.to_thread(
-                        trim_silence, tmp_path, config.transcription.vad
-                    )
-                except Exception as e:  # noqa: BLE001
-                    logger.warning(
-                        "VAD pre-pass failed on %s (%s); falling through to raw audio",
-                        file.filename or "<upload>",
-                        e,
-                    )
-                    vad_result = (tmp_path, 0)
-                if vad_result is None:
-                    state.request_count += 1
-                    return TranscribeResponse(
-                        text=None,
-                        backend=state.backend_meta.name,
-                        model=state.backend_meta.model,
-                        duration_ms=0,
-                        filtered_reason="silence",
-                        vad_trimmed_ms=None,
-                    )
-                candidate_path, vad_trimmed_ms = vad_result
-                if candidate_path is not tmp_path:
-                    vad_path = candidate_path
-                    inference_input = candidate_path
+        inference_input = tmp_path
+        silent = False
+        raw_text: str | None = None
+        duration_ms = 0
+        if via_openai and not config.transcription.vad.enabled:
+            raw_text, duration_ms = await run_engine(inference_input)
+        else:
+            # One request at a time from here on, VAD included: the Silero
+            # model is shared and keeps state between calls, and each pass
+            # holds the whole decoded clip in memory.
+            async with state.inference_semaphore:
+                # No speech at all skips Whisper. A VAD failure is not
+                # fatal: the raw audio is transcribed instead.
+                if config.transcription.vad.enabled:
+                    try:
+                        vad_result = await asyncio.to_thread(
+                            trim_silence, tmp_path, config.transcription.vad
+                        )
+                    except Exception as e:  # noqa: BLE001
+                        logger.warning(
+                            "VAD pre-pass failed on %s (%s); falling through to raw audio",
+                            file.filename or "<upload>",
+                            e,
+                        )
+                        vad_result = (tmp_path, 0)
+                    if vad_result is None:
+                        silent = True
+                    else:
+                        candidate_path, vad_trimmed_ms = vad_result
+                        if candidate_path is not tmp_path:
+                            vad_path = candidate_path
+                            inference_input = candidate_path
 
-            started = time.time()
-            try:
-                raw_text = await asyncio.to_thread(
-                    _transcribe_blocking,
-                    backend,
-                    inference_input,
-                    bias_hints,
-                    initial_prompt,
-                )
-            except TranscriptionError as e:
-                logger.error("Transcription of %s failed: %s", file.filename or "<upload>", e)
-                raise HTTPException(status_code=502, detail=_shorten(str(e))) from e
-            duration_ms = int((time.time() - started) * 1000)
+                if not silent and not via_openai:
+                    raw_text, duration_ms = await run_engine(inference_input)
+            # The upload to OpenAI is not local inference, so it does not
+            # hold up the requests that wait for the local model.
+            if not silent and via_openai:
+                raw_text, duration_ms = await run_engine(inference_input)
+        if silent:
+            state.request_count += 1
+            return TranscribeResponse(
+                text=None,
+                backend=used.name,
+                model=used.model,
+                duration_ms=0,
+                filtered_reason="silence",
+                vad_trimmed_ms=None,
+            )
     finally:
         state.pending_requests -= 1
-        state.last_used = time.monotonic()
+        if not via_openai:
+            state.last_used = time.monotonic()
         for path in (tmp_path, vad_path):
             if path is not None:
                 try:
@@ -343,8 +414,8 @@ async def transcribe(
     state.request_count += 1
     return TranscribeResponse(
         text=(text.strip() if text else None) or None,
-        backend=state.backend_meta.name,
-        model=state.backend_meta.model,
+        backend=used.name,
+        model=used.model,
         duration_ms=duration_ms,
         filtered_reason=filtered_reason,
         vad_trimmed_ms=vad_trimmed_ms,

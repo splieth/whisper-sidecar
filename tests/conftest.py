@@ -15,6 +15,7 @@ from whisper_sidecar import state
 from whisper_sidecar.config import (
     BiasConfig,
     Config,
+    OpenAIConfig,
     ServerConfig,
     TranscriptionConfig,
     VadConfig,
@@ -76,11 +77,14 @@ def make_config():
         max_upload_mb: int = 100,
         api_token: str = "",
         idle_unload_minutes: float = 0,
+        openai_api_key: str = "",
+        openai_model: str = "whisper-1",
     ) -> Config:
         return Config(
             transcription=TranscriptionConfig(
                 backend=backend,
                 bias=BiasConfig(names=list(bias_names), words=list(bias_words)),
+                openai=OpenAIConfig(api_key=openai_api_key, model=openai_model),
                 filter_hallucinations=filter_hallucinations,
                 vad=VadConfig(enabled=vad_enabled),
             ),
@@ -125,8 +129,10 @@ def reset_state(monkeypatch: pytest.MonkeyPatch) -> None:
     config_module._cached = None
     config_module._cached_version = None
     config_module._logged_failure = None
-    # A token in the developer's shell must not lock the tests out.
+    # A token in the developer's shell must not lock the tests out, and a
+    # key there must not make OpenAI look available.
     monkeypatch.delenv(config_module.TOKEN_ENV_VAR, raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
 
 @pytest.fixture

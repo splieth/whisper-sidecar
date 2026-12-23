@@ -2,9 +2,31 @@
 
 from __future__ import annotations
 
+import os
+
 from ..types import TranscriptionBackend
 
-__all__ = ["build_inner_backend"]
+__all__ = ["OPENAI", "build_inner_backend", "build_openai_backend", "openai_available"]
+
+# The backend a request can pick with ``backend=openai``, whatever the
+# config names.
+OPENAI = "openai"
+
+
+def openai_available(config) -> bool:
+    """Whether there is an API key to call OpenAI with: in the config, or
+    in ``OPENAI_API_KEY``, which the OpenAI client reads by itself."""
+    return bool(config.transcription.openai.api_key or os.getenv("OPENAI_API_KEY"))
+
+
+def build_openai_backend(config) -> TranscriptionBackend:
+    """The OpenAI backend from the ``openai`` block. It holds no model, so
+    building one for a single request costs nothing."""
+    from .openai_whisper import OpenAIWhisperBackend
+
+    openai = config.transcription.openai
+    backend: TranscriptionBackend = OpenAIWhisperBackend(api_key=openai.api_key, model=openai.model)
+    return backend
 
 
 def build_inner_backend(config) -> TranscriptionBackend | None:
@@ -16,11 +38,8 @@ def build_inner_backend(config) -> TranscriptionBackend | None:
 
     # Annotated so mypy checks each backend against the protocol.
     backend: TranscriptionBackend
-    if tc.backend == "openai":
-        from .openai_whisper import OpenAIWhisperBackend
-
-        backend = OpenAIWhisperBackend(api_key=tc.openai.api_key, model=tc.openai.model)
-        return backend
+    if tc.backend == OPENAI:
+        return build_openai_backend(config)
     if tc.backend == "faster-whisper":
         from .faster_whisper import FasterWhisperBackend
 

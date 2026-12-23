@@ -699,6 +699,352 @@ class TestTranscribeWithVad:
 # ── /v1/transcribe: upload size ──────────────────────────────────────────────
 
 
+class _WatchedSemaphore:
+    """Stands in for ``state.inference_semaphore`` and says whether it is held."""
+
+    def __init__(self) -> None:
+        self.held = False
+        self.entered = 0
+
+    async def __aenter__(self) -> None:
+        self.held = True
+        self.entered += 1
+
+    async def __aexit__(self, *_exc: object) -> None:
+        self.held = False
+
+
+class TestTranscribeViaOpenAI:
+    """``backend=openai`` sends one request to OpenAI, whatever is configured."""
+
+    def _post(self, client: TestClient, payload: bytes = b"\x00\x01", **data: str):
+        return client.post(
+            "/v1/transcribe",
+            files={"file": ("voice.opus", payload, "application/octet-stream")},
+            data=data,
+        )
+
+    @pytest.fixture
+    def openai_engine(self, monkeypatch: pytest.MonkeyPatch, make_fake_backend):
+        """The engine the route builds for a request that picks OpenAI."""
+        engine = make_fake_backend(name="openai", model_id="whisper-1", result="from openai")
+        monkeypatch.setattr(routes_module, "build_openai_backend", lambda _cfg: engine)
+        return engine
+
+    def test_uses_openai_and_leaves_the_local_backend_alone(
+        self, client: TestClient, fake_backend, wire_backend, openai_engine
+    ) -> None:
+        # given
+        wire_backend(fake_backend, openai_api_key="sk-test")
+
+        # when
+        response = self._post(client, backend="openai")
+
+        # then
+        assert response.status_code == 200
+        body = response.json()
+        assert body["text"] == "from openai"
+        assert body["backend"] == "openai"
+        assert body["model"] == "whisper-1"
+        assert len(openai_engine.calls) == 1
+        assert fake_backend.calls == []
+        assert state.request_count == 1
+
+    def test_does_not_load_the_local_model(
+        self,
+        client: TestClient,
+        wire_backend,
+        openai_engine,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # given — loading the local backend would fail
+        wire_backend(None, openai_api_key="sk-test")
+
+        def no_load(_cfg):
+            raise AssertionError("the local backend must not be loaded")
+
+        monkeypatch.setattr(state, "build_inner_backend", no_load)
+
+        # when
+        response = self._post(client, backend="openai")
+
+        # then
+        assert response.status_code == 200
+        assert response.json()["backend"] == "openai"
+        assert state.backend is None
+
+    def test_works_while_the_configured_backend_is_disabled(
+        self, client: TestClient, wire_backend, openai_engine
+    ) -> None:
+        # given
+        wire_backend(None, backend="disabled", openai_api_key="sk-test")
+
+        # when
+        response = self._post(client, backend="openai")
+
+        # then
+        assert response.status_code == 200
+        assert response.json()["text"] == "from openai"
+
+    def test_the_key_may_come_from_the_environment(
+        self,
+        client: TestClient,
+        fake_backend,
+        wire_backend,
+        openai_engine,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # given
+        wire_backend(fake_backend)
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-env")
+
+        # when
+        response = self._post(client, backend="openai")
+
+        # then
+        assert response.status_code == 200
+
+    def test_without_an_api_key_is_a_503(
+        self, client: TestClient, fake_backend, wire_backend, openai_engine
+    ) -> None:
+        # given — no key in the config, none in the environment
+        wire_backend(fake_backend)
+
+        # when
+        response = self._post(client, backend="openai")
+
+        # then
+        assert response.status_code == 503
+        assert "OPENAI_API_KEY" in response.json()["detail"]
+        assert openai_engine.calls == []
+        assert fake_backend.calls == []
+
+    def test_passes_bias_and_prompt_on(
+        self, client: TestClient, fake_backend, wire_backend, openai_engine
+    ) -> None:
+        # given
+        wire_backend(fake_backend, openai_api_key="sk-test", bias_names=("Anna",))
+
+        # when
+        self._post(client, backend="openai", initial_prompt="Hallo Ben")
+
+        # then
+        _path, bias, prompt = openai_engine.calls[0]
+        assert bias.names == ("Anna",)
+        assert prompt == "Hallo Ben"
+
+    def test_filters_hallucinations_like_any_other_result(
+        self, client: TestClient, fake_backend, wire_backend, openai_engine
+    ) -> None:
+        # given
+        wire_backend(fake_backend, openai_api_key="sk-test")
+        openai_engine.result = "Untertitel der Amara.org-Community"
+
+        # when
+        response = self._post(client, backend="openai")
+
+        # then
+        body = response.json()
+        assert body["text"] is None
+        assert body["filtered_reason"] == "blocklist"
+        assert body["backend"] == "openai"
+
+    def test_a_failure_at_openai_is_a_502(
+        self,
+        client: TestClient,
+        fake_backend,
+        wire_backend,
+        openai_engine,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # given
+        wire_backend(fake_backend, openai_api_key="sk-test")
+
+        def fail(*_a, **_kw):
+            raise TranscriptionError("OpenAI transcription failed: 429")
+
+        monkeypatch.setattr(openai_engine, "transcribe", fail)
+
+        # when
+        response = self._post(client, backend="openai")
+
+        # then
+        assert response.status_code == 502
+        assert "429" in response.json()["detail"]
+
+    def test_naming_the_configured_backend_is_the_default_route(
+        self, client: TestClient, make_fake_backend, wire_backend, openai_engine
+    ) -> None:
+        # given
+        local = make_fake_backend(name="mlx-whisper", model_id="large-v3")
+        wire_backend(local, backend="mlx-whisper", openai_api_key="sk-test")
+
+        # when
+        response = self._post(client, backend="mlx-whisper")
+
+        # then
+        assert response.status_code == 200
+        assert response.json()["backend"] == "mlx-whisper"
+        assert len(local.calls) == 1
+        assert openai_engine.calls == []
+
+    def test_openai_as_the_configured_backend_needs_no_second_engine(
+        self, client: TestClient, make_fake_backend, wire_backend, openai_engine
+    ) -> None:
+        # given — the sidecar itself runs on OpenAI
+        configured = make_fake_backend(name="openai", model_id="whisper-1")
+        wire_backend(configured, backend="openai")
+
+        # when
+        response = self._post(client, backend="openai")
+
+        # then
+        assert response.status_code == 200
+        assert len(configured.calls) == 1
+        assert openai_engine.calls == []
+
+    @pytest.mark.parametrize("value", ["faster-whisper", "gpt", "disabled"])
+    def test_a_backend_the_sidecar_does_not_offer_is_a_400(
+        self, client: TestClient, fake_backend, wire_backend, openai_engine, value: str
+    ) -> None:
+        # given
+        wire_backend(fake_backend, backend="mlx-whisper", openai_api_key="sk-test")
+
+        # when
+        response = self._post(client, backend=value)
+
+        # then
+        assert response.status_code == 400
+        assert "mlx-whisper" in response.json()["detail"]
+        assert "openai" in response.json()["detail"]
+        assert fake_backend.calls == []
+
+    def test_does_not_queue_behind_local_inference(
+        self,
+        client: TestClient,
+        fake_backend,
+        wire_backend,
+        openai_engine,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # given — VAD runs under the semaphore, the upload to OpenAI must not
+        wire_backend(fake_backend, openai_api_key="sk-test", vad_enabled=True)
+        semaphore = _WatchedSemaphore()
+        monkeypatch.setattr(state, "inference_semaphore", semaphore)
+        held_during = {"vad": False, "openai": True}
+
+        def fake_trim(path, _vad):
+            held_during["vad"] = semaphore.held
+            return path, 0
+
+        def fake_transcribe(*_a, **_kw):
+            held_during["openai"] = semaphore.held
+            return "from openai"
+
+        monkeypatch.setattr(routes_module, "trim_silence", fake_trim)
+        monkeypatch.setattr(openai_engine, "transcribe", fake_transcribe)
+
+        # when
+        response = self._post(client, backend="openai")
+
+        # then
+        assert response.status_code == 200
+        assert held_during == {"vad": True, "openai": False}
+
+    def test_without_vad_it_never_takes_the_semaphore(
+        self,
+        client: TestClient,
+        fake_backend,
+        wire_backend,
+        openai_engine,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # given
+        wire_backend(fake_backend, openai_api_key="sk-test", vad_enabled=False)
+        semaphore = _WatchedSemaphore()
+        monkeypatch.setattr(state, "inference_semaphore", semaphore)
+
+        # when
+        response = self._post(client, backend="openai")
+
+        # then
+        assert response.status_code == 200
+        assert semaphore.entered == 0
+
+    def test_silence_skips_openai(
+        self,
+        client: TestClient,
+        fake_backend,
+        wire_backend,
+        openai_engine,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # given — the VAD finds no speech
+        wire_backend(fake_backend, openai_api_key="sk-test", vad_enabled=True)
+        monkeypatch.setattr(routes_module, "trim_silence", lambda *_a, **_kw: None)
+
+        # when
+        response = self._post(client, backend="openai")
+
+        # then
+        body = response.json()
+        assert body["filtered_reason"] == "silence"
+        assert body["backend"] == "openai"
+        assert openai_engine.calls == []
+
+    def test_does_not_keep_the_local_model_from_unloading(
+        self, client: TestClient, fake_backend, wire_backend, openai_engine
+    ) -> None:
+        # given — the local model was last used a while ago
+        wire_backend(fake_backend, openai_api_key="sk-test")
+        state.last_used = 123.0
+
+        # when
+        self._post(client, backend="openai")
+
+        # then
+        assert state.last_used == 123.0
+
+
+class TestInfoOpenAI:
+    def test_reports_openai_as_available_with_a_key(
+        self, client: TestClient, fake_backend, wire_backend
+    ) -> None:
+        # given
+        wire_backend(fake_backend, openai_api_key="sk-test", openai_model="gpt-4o-transcribe")
+
+        # when
+        body = client.get("/v1/info").json()
+
+        # then
+        assert body["openai"] == {"available": True, "model": "gpt-4o-transcribe"}
+
+    def test_reports_openai_as_unavailable_without_a_key(
+        self, client: TestClient, fake_backend, wire_backend
+    ) -> None:
+        # given
+        wire_backend(fake_backend)
+
+        # when
+        body = client.get("/v1/info").json()
+
+        # then
+        assert body["openai"] == {"available": False, "model": "whisper-1"}
+
+    def test_a_key_in_the_environment_counts(
+        self, client: TestClient, fake_backend, wire_backend, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # given
+        wire_backend(fake_backend)
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-env")
+
+        # when
+        body = client.get("/v1/info").json()
+
+        # then
+        assert body["openai"]["available"] is True
+
+
 class _HashingBackend:
     """Backend that records size and digest of its input; the tempfile is
     gone by the time the response returns."""

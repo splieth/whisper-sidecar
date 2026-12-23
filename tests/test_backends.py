@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from whisper_sidecar.backends import build_inner_backend
+from whisper_sidecar.backends import build_inner_backend, build_openai_backend, openai_available
 from whisper_sidecar.types import BiasHints, TranscriptionError
 
 # ── Dispatcher ────────────────────────────────────────────────────────────────
@@ -102,6 +102,38 @@ class TestBuildInnerBackend:
 
 
 # ── MLXWhisperBackend ─────────────────────────────────────────────────────────
+
+
+class TestOpenAIForOneRequest:
+    """What ``backend=openai`` on a request is built from."""
+
+    def test_takes_key_and_model_from_the_openai_block(self, make_config) -> None:
+        # given — the sidecar itself runs a local backend
+        config = make_config(
+            backend="mlx-whisper", openai_api_key="sk-test", openai_model="gpt-4o-transcribe"
+        )
+
+        # when
+        backend = build_openai_backend(config)
+
+        # then
+        assert backend.name == "openai"
+        assert backend.model_id == "gpt-4o-transcribe"
+
+    def test_is_available_with_a_key_in_the_config(self, make_config) -> None:
+        assert openai_available(make_config(openai_api_key="sk-test")) is True
+
+    def test_is_available_with_a_key_in_the_environment(
+        self, make_config, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # given
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-env")
+
+        # when / then
+        assert openai_available(make_config()) is True
+
+    def test_is_not_available_without_a_key(self, make_config) -> None:
+        assert openai_available(make_config()) is False
 
 
 class TestMLXWhisperBackend:

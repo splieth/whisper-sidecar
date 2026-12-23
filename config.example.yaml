@@ -29,6 +29,8 @@ transcription:
 
   # OpenAI Whisper API (cloud, paid). Prefer the OPENAI_API_KEY
   # environment variable over putting a key in this file.
+  # With a key, a request can pick OpenAI with the form field
+  # backend=openai even when another backend is configured above.
   openai:
     api_key: ""
     model: whisper-1
